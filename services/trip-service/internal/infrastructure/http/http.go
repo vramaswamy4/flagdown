@@ -2,10 +2,10 @@ package http
 
 import (
 	"encoding/json"
+	"flagdown/services/trip-service/internal/domain"
+	"flagdown/shared/types"
 	"log"
 	"net/http"
-	"ride-sharing/services/trip-service/internal/domain"
-	"ride-sharing/shared/types"
 )
 
 type HttpHandler struct {

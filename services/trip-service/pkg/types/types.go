@@ -1,7 +1,7 @@
 package types
 
 import (
-	pb "ride-sharing/shared/proto/trip"
+	pb "flagdown/shared/proto/trip"
 )
 
 type OsrmApiResponse struct {

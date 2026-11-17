@@ -1,4 +1,4 @@
-module ride-sharing
+module flagdown
 
 go 1.23.0
 

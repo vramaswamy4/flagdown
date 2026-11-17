@@ -2,10 +2,10 @@ package grpc
 
 import (
 	"context"
+	"flagdown/services/trip-service/internal/domain"
+	pb "flagdown/shared/proto/trip"
+	"flagdown/shared/types"
 	"log"
-	"ride-sharing/services/trip-service/internal/domain"
-	pb "ride-sharing/shared/proto/trip"
-	"ride-sharing/shared/types"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"

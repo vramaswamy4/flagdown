@@ -2,13 +2,13 @@ package main
 
 import (
 	"context"
+	"flagdown/services/trip-service/internal/grpc"
+	"flagdown/services/trip-service/internal/infrastructure/repository"
+	"flagdown/services/trip-service/internal/service"
 	"log"
 	"net"
 	"os"
 	"os/signal"
-	"ride-sharing/services/trip-service/internal/grpc"
-	"ride-sharing/services/trip-service/internal/infrastructure/repository"
-	"ride-sharing/services/trip-service/internal/service"
 	"syscall"
 
 	grpcserver "google.golang.org/grpc"

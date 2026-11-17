@@ -1,8 +1,8 @@
 package grpc_clients
 
 import (
+	pb "flagdown/shared/proto/trip"
 	"os"
-	pb "ride-sharing/shared/proto/trip"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"

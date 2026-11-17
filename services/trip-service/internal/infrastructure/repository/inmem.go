@@ -2,8 +2,8 @@ package repository
 
 import (
 	"context"
+	"flagdown/services/trip-service/internal/domain"
 	"fmt"
-	"ride-sharing/services/trip-service/internal/domain"
 )
 
 type inmemRepository struct {

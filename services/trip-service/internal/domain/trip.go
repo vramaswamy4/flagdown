@@ -2,9 +2,9 @@ package domain
 
 import (
 	"context"
-	tripTypes "ride-sharing/services/trip-service/pkg/types"
-	pb "ride-sharing/shared/proto/trip"
-	"ride-sharing/shared/types"
+	tripTypes "flagdown/services/trip-service/pkg/types"
+	pb "flagdown/shared/proto/trip"
+	"flagdown/shared/types"
 
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )

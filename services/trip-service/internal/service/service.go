@@ -3,13 +3,13 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"flagdown/services/trip-service/internal/domain"
+	tripTypes "flagdown/services/trip-service/pkg/types"
+	"flagdown/shared/proto/trip"
+	"flagdown/shared/types"
 	"fmt"
 	"io"
 	"net/http"
-	"ride-sharing/services/trip-service/internal/domain"
-	tripTypes "ride-sharing/services/trip-service/pkg/types"
-	"ride-sharing/shared/proto/trip"
-	"ride-sharing/shared/types"
 
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )

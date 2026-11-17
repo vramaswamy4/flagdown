@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: trip-service
-          image: ride-sharing/trip-service
+          image: flagdown/trip-service
           ports:
             - containerPort: 9093
           resources:

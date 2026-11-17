@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: driver-service
-          image: ride-sharing/driver-service
+          image: flagdown/driver-service
           ports:
             - containerPort: 9092
           resources:

@@ -1,8 +1,8 @@
 package main
 
 import (
-	pb "ride-sharing/shared/proto/trip"
-	"ride-sharing/shared/types"
+	pb "flagdown/shared/proto/trip"
+	"flagdown/shared/types"
 )
 
 type previewTripRequest struct {

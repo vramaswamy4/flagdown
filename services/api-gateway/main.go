@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"time"
 
-	"ride-sharing/shared/env"
+	"flagdown/shared/env"
 )
 
 var (

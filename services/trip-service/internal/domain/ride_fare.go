@@ -1,8 +1,8 @@
 package domain
 
 import (
-	tripTypes "ride-sharing/services/trip-service/pkg/types"
-	pb "ride-sharing/shared/proto/trip"
+	tripTypes "flagdown/services/trip-service/pkg/types"
+	pb "flagdown/shared/proto/trip"
 
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )

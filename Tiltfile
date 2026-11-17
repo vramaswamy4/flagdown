@@ -26,7 +26,7 @@ local_resource(
 
 
 docker_build_with_restart(
-  'ride-sharing/api-gateway',
+  'flagdown/api-gateway',
   '.',
   entrypoint=['/app/build/api-gateway'],
   dockerfile='./infra/development/docker/api-gateway.Dockerfile',
@@ -56,7 +56,7 @@ local_resource(
   deps=['./services/trip-service', './shared'], labels="compiles")
 
 docker_build_with_restart(
-  'ride-sharing/trip-service',
+  'flagdown/trip-service',
   '.',
   entrypoint=['/app/build/trip-service'],
   dockerfile='./infra/development/docker/trip-service.Dockerfile',
@@ -86,7 +86,7 @@ local_resource(
   deps=['./services/driver-service', './shared'], labels="compiles")
 
 docker_build_with_restart(
-  'ride-sharing/driver-service',
+  'flagdown/driver-service',
   '.',
   entrypoint=['/app/build/driver-service'],
   dockerfile='./infra/development/docker/driver-service.Dockerfile',
@@ -108,7 +108,7 @@ k8s_resource('driver-service', resource_deps=['driver-service-compile'], labels=
 ### Web Frontend ###
 
 docker_build(
-  'ride-sharing/web',
+  'flagdown/web',
   '.',
   dockerfile='./infra/development/docker/web.Dockerfile',
 )

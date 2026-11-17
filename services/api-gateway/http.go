@@ -2,10 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"flagdown/services/api-gateway/grpc_clients"
+	"flagdown/shared/contracts"
 	"log"
 	"net/http"
-	"ride-sharing/services/api-gateway/grpc_clients"
-	"ride-sharing/shared/contracts"
 )
 
 func handleTripStart(w http.ResponseWriter, r *http.Request) {
