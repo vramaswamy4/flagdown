@@ -66,33 +66,33 @@ func privateQueue(t *testing.T, b *Broker, key string) string {
 
 // consumeInto runs Consume in the background and forwards each message to a
 // channel, returning the handler's result from the results function.
-func consumeInto(t *testing.T, b *Broker, queue string, result func(contracts.AmqpMessage) error) <-chan contracts.AmqpMessage {
+func consumeInto(t *testing.T, b *Broker, queue string, result func(Message) error) <-chan Message {
 	t.Helper()
-	got := make(chan contracts.AmqpMessage, 10)
+	got := make(chan Message, 10)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go b.Consume(ctx, queue, func(ctx context.Context, msg contracts.AmqpMessage) error {
+	go b.Consume(ctx, queue, func(ctx context.Context, msg Message) error {
 		got <- msg
 		return result(msg)
 	})
 	return got
 }
 
-func next(t *testing.T, ch <-chan contracts.AmqpMessage) contracts.AmqpMessage {
+func next(t *testing.T, ch <-chan Message) Message {
 	t.Helper()
 	select {
 	case m := <-ch:
 		return m
 	case <-time.After(5 * time.Second):
 		t.Fatal("no message within 5s")
-		return contracts.AmqpMessage{}
+		return Message{}
 	}
 }
 
 func TestPublishAndConsume(t *testing.T) {
 	b := connectForTest(t)
 	queue := privateQueue(t, b, contracts.TripEventCreated)
-	got := consumeInto(t, b, queue, func(contracts.AmqpMessage) error { return nil })
+	got := consumeInto(t, b, queue, func(Message) error { return nil })
 
 	data := json.RawMessage(`{"trip":{"id":"t1","userID":"rider-1"}}`)
 	if err := b.Publish(context.Background(), contracts.TripEventCreated, contracts.AmqpMessage{OwnerID: "rider-1", Data: data}); err != nil {
@@ -100,7 +100,7 @@ func TestPublishAndConsume(t *testing.T) {
 	}
 
 	msg := next(t, got)
-	if msg.OwnerID != "rider-1" || string(msg.Data) != string(data) {
+	if msg.OwnerID != "rider-1" || string(msg.Data) != string(data) || msg.RoutingKey != contracts.TripEventCreated {
 		t.Errorf("got %+v", msg)
 	}
 }
@@ -110,7 +110,7 @@ func TestPublishAndConsume(t *testing.T) {
 func TestFailedMessageIsNotRedeliveredForever(t *testing.T) {
 	b := connectForTest(t)
 	queue := privateQueue(t, b, contracts.TripEventCreated)
-	got := consumeInto(t, b, queue, func(msg contracts.AmqpMessage) error {
+	got := consumeInto(t, b, queue, func(msg Message) error {
 		if msg.OwnerID == "poison" {
 			return errors.New("always fails")
 		}
@@ -132,7 +132,7 @@ func TestFailedMessageIsNotRedeliveredForever(t *testing.T) {
 func TestMalformedMessageIsSkipped(t *testing.T) {
 	b := connectForTest(t)
 	queue := privateQueue(t, b, contracts.TripEventCreated)
-	got := consumeInto(t, b, queue, func(contracts.AmqpMessage) error { return nil })
+	got := consumeInto(t, b, queue, func(Message) error { return nil })
 
 	ctx := context.Background()
 	err := b.ch.PublishWithContext(ctx, b.exchange, contracts.TripEventCreated, false, false, amqp.Publishing{Body: []byte("not json")})
@@ -143,6 +143,38 @@ func TestMalformedMessageIsSkipped(t *testing.T) {
 
 	if msg := next(t, got); msg.OwnerID != "after" {
 		t.Errorf("got %+v, want the valid message after the malformed one", msg)
+	}
+}
+
+// Each gateway replica holds different sockets, so every subscriber must get
+// its own copy of each message, with the routing key it was published under.
+func TestSubscribeGivesEverySubscriberACopy(t *testing.T) {
+	b := connectForTest(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	keys := []string{contracts.TripEventDriverAssigned, contracts.DriverCmdTripRequest}
+	replicas := make([]chan Message, 2)
+	for i := range replicas {
+		replicas[i] = make(chan Message, 10)
+		got := replicas[i]
+		go b.Subscribe(ctx, keys, func(ctx context.Context, msg Message) error {
+			got <- msg
+			return nil
+		})
+	}
+	time.Sleep(300 * time.Millisecond) // let both subscriptions bind before publishing
+
+	_ = b.Publish(ctx, contracts.DriverCmdTripRequest, contracts.AmqpMessage{OwnerID: "driver-1", Data: json.RawMessage(`{}`)})
+	_ = b.Publish(ctx, contracts.TripEventCreated, contracts.AmqpMessage{OwnerID: "not-subscribed", Data: json.RawMessage(`{}`)})
+	_ = b.Publish(ctx, contracts.TripEventDriverAssigned, contracts.AmqpMessage{OwnerID: "rider-1", Data: json.RawMessage(`{}`)})
+
+	for i, got := range replicas {
+		first, second := next(t, got), next(t, got)
+		if first.RoutingKey != contracts.DriverCmdTripRequest || first.OwnerID != "driver-1" ||
+			second.RoutingKey != contracts.TripEventDriverAssigned || second.OwnerID != "rider-1" {
+			t.Errorf("replica %d got %+v then %+v", i, first, second)
+		}
 	}
 }
 

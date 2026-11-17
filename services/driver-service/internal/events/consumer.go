@@ -25,8 +25,8 @@ func (c *TripConsumer) Run(ctx context.Context) error {
 	return c.broker.Consume(ctx, messaging.FindAvailableDriversQueue, c.handleTripCreated)
 }
 
-func (c *TripConsumer) handleTripCreated(ctx context.Context, msg contracts.AmqpMessage) error {
-	req, err := parseTripCreated(msg)
+func (c *TripConsumer) handleTripCreated(ctx context.Context, msg messaging.Message) error {
+	req, err := parseTripCreated(msg.AmqpMessage)
 	if err != nil {
 		return err
 	}

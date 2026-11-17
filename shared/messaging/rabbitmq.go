@@ -88,11 +88,19 @@ func (b *Broker) Publish(ctx context.Context, routingKey string, msg contracts.A
 	return nil
 }
 
-// Handler processes one message. Returning nil acknowledges it.
-type Handler func(ctx context.Context, msg contracts.AmqpMessage) error
+// Message is one delivery: the envelope plus the routing key it arrived with,
+// so a handler bound to several keys can tell them apart.
+type Message struct {
+	RoutingKey string
+	contracts.AmqpMessage
+}
 
-// Consume hands messages from queue to h, one at a time, until ctx is done or
-// the connection drops. A message is acked only after h returns nil, so a
+// Handler processes one message. Returning nil acknowledges it.
+type Handler func(ctx context.Context, msg Message) error
+
+// Consume hands messages from a shared work queue to h, one at a time, until
+// ctx is done or the connection drops. Replicas consuming the same queue split
+// the messages between them. A message is acked only after h returns nil, so a
 // service that dies mid-message has it redelivered when it comes back.
 func (b *Broker) Consume(ctx context.Context, queue string, h Handler) error {
 	ch, err := b.conn.Channel()
@@ -100,7 +108,34 @@ func (b *Broker) Consume(ctx context.Context, queue string, h Handler) error {
 		return fmt.Errorf("open channel for %s: %w", queue, err)
 	}
 	defer ch.Close()
+	return consume(ctx, ch, queue, h)
+}
 
+// Subscribe gives this process its own copy of every message with one of the
+// routing keys, through a private queue that disappears with the connection.
+// It suits the gateway: each replica holds different WebSockets, so each needs
+// every notification, and keeps the ones whose owner is connected to it. A
+// shared queue would hand each message to one replica, which might not be it.
+func (b *Broker) Subscribe(ctx context.Context, keys []string, h Handler) error {
+	ch, err := b.conn.Channel()
+	if err != nil {
+		return fmt.Errorf("open channel: %w", err)
+	}
+	defer ch.Close()
+
+	q, err := ch.QueueDeclare("", false, true, true, false, nil) // server-named, exclusive, auto-delete
+	if err != nil {
+		return fmt.Errorf("declare subscription queue: %w", err)
+	}
+	for _, key := range keys {
+		if err := ch.QueueBind(q.Name, key, b.exchange, false, nil); err != nil {
+			return fmt.Errorf("bind subscription to %s: %w", key, err)
+		}
+	}
+	return consume(ctx, ch, q.Name, h)
+}
+
+func consume(ctx context.Context, ch *amqp.Channel, queue string, h Handler) error {
 	// Prefetch 1: the broker sends this consumer its next message only after it
 	// acks the current one, so work isn't queued behind a slow replica while
 	// another sits idle.
@@ -127,17 +162,18 @@ func (b *Broker) Consume(ctx context.Context, queue string, h Handler) error {
 }
 
 func handle(ctx context.Context, queue string, d amqp.Delivery, h Handler) {
-	var msg contracts.AmqpMessage
-	if err := json.Unmarshal(d.Body, &msg); err != nil {
+	var msg Message
+	if err := json.Unmarshal(d.Body, &msg.AmqpMessage); err != nil {
 		log.Printf("%s: dropping malformed message: %v", queue, err)
 		_ = d.Nack(false, false) // redelivering it can't fix it
 		return
 	}
+	msg.RoutingKey = d.RoutingKey
 
 	if err := h(ctx, msg); err != nil {
 		// Requeueing a message that always fails would loop forever. Until
 		// there's a dead-letter queue to park it in, it's dropped and logged.
-		log.Printf("%s: handler failed, dropping message: %v", queue, err)
+		log.Printf("%s: handler failed on %s, dropping message: %v", queue, msg.RoutingKey, err)
 		_ = d.Nack(false, false)
 		return
 	}
