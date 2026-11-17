@@ -43,9 +43,14 @@ func TestGetRouteResponses(t *testing.T) {
 		body    string
 		wantErr error // nil means a route comes back
 	}{
-		{"ok", 200, `{"code":"Ok","routes":[{"distance":6714.2,"duration":596.9,"geometry":{"coordinates":[[-121.9,37.27],[-121.92,37.32]]}}]}`, nil},
+		{"ok", 200, `{"code":"Ok","routes":[{"distance":6714.2,"duration":596.9,"geometry":{"coordinates":[[-121.9,37.27],[-121.92,37.32]]}}],"waypoints":[{"distance":5.0},{"distance":43.6}]}`, nil},
 		{"no route", 200, `{"code":"NoRoute","message":"Impossible route between points","routes":[]}`, domain.ErrRouteNotFound},
 		{"ok with no routes", 200, `{"code":"Ok","routes":[]}`, domain.ErrRouteNotFound},
+		// What the real OSRM returns for two pins in the Pacific: both snapped to
+		// the same Hawaiian road, hundreds of km away.
+		{"points far from any road", 200, `{"code":"Ok","routes":[{"distance":0,"duration":0}],"waypoints":[{"distance":507000},{"distance":430000}]}`, domain.ErrRouteNotFound},
+		{"pickup snapped 2 km", 200, `{"code":"Ok","routes":[{"distance":900,"duration":120}],"waypoints":[{"distance":2000},{"distance":10}]}`, domain.ErrRouteNotFound},
+		{"zero-length route", 200, `{"code":"Ok","routes":[{"distance":0,"duration":0}],"waypoints":[{"distance":3},{"distance":3}]}`, domain.ErrRouteNotFound},
 		{"invalid value on a 400", 400, `{"code":"InvalidValue","message":"Invalid coordinate value."}`, domain.ErrInvalidCoordinates},
 		{"gateway error with an HTML body", 502, `<html>Bad Gateway</html>`, domain.ErrRoutingUnavailable},
 		{"unknown code", 200, `{"code":"TooBig","message":"Too many trace coordinates"}`, domain.ErrRoutingUnavailable},

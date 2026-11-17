@@ -8,9 +8,15 @@ import (
 // Code is "Ok" on success; on failure it names the problem ("NoRoute",
 // "InvalidValue", ...) and Message explains it.
 type OsrmApiResponse struct {
-	Code    string      `json:"code"`
-	Message string      `json:"message"`
-	Routes  []OsrmRoute `json:"routes"`
+	Code      string         `json:"code"`
+	Message   string         `json:"message"`
+	Routes    []OsrmRoute    `json:"routes"`
+	Waypoints []OsrmWaypoint `json:"waypoints"`
+}
+
+// OsrmWaypoint is where OSRM moved an input point to reach the nearest road.
+type OsrmWaypoint struct {
+	Distance float64 `json:"distance"` // meters between the input point and the road
 }
 
 type OsrmRoute struct {

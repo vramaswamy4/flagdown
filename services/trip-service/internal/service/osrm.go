@@ -17,6 +17,11 @@ const (
 	defaultOSRMURL     = "http://router.project-osrm.org"
 	defaultOSRMTimeout = 5 * time.Second
 	maxOSRMBody        = 10 << 20 // a cross-country route is well under this
+
+	// OSRM snaps each point to the nearest road with no limit: a pin dropped in
+	// the Pacific snaps to Hawaii, 500 km away. Further than this from any road
+	// means there's no trip to price.
+	maxSnapMeters = 1000
 )
 
 type osrmClient struct {
@@ -72,8 +77,13 @@ func (s *service) GetRoute(ctx context.Context, pickup, destination *types.Coord
 
 	switch route.Code {
 	case "Ok":
-		if len(route.Routes) == 0 {
+		if len(route.Routes) == 0 || route.Routes[0].Distance == 0 {
 			return nil, domain.ErrRouteNotFound
+		}
+		for _, wp := range route.Waypoints {
+			if wp.Distance > maxSnapMeters {
+				return nil, fmt.Errorf("%w: nearest road is %.0f m away", domain.ErrRouteNotFound, wp.Distance)
+			}
 		}
 		return &route, nil
 	case "NoRoute", "NoSegment":
