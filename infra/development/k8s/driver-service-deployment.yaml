@@ -15,6 +15,9 @@ spec:
       containers:
         - name: driver-service
           image: flagdown/driver-service
+          envFrom:
+            - configMapRef:
+                name: app-config
           ports:
             - containerPort: 9092
           resources:

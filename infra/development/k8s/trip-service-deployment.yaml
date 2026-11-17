@@ -15,6 +15,9 @@ spec:
       containers:
         - name: trip-service
           image: flagdown/trip-service
+          envFrom:
+            - configMapRef:
+                name: app-config
           ports:
             - containerPort: 9093
           resources:

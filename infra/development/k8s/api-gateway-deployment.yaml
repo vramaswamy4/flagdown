@@ -15,6 +15,9 @@ spec:
       containers:
         - name: api-gateway
           image: flagdown/api-gateway
+          envFrom:
+            - configMapRef:
+                name: app-config
           ports:
             - containerPort: 8081
           resources:

@@ -4,4 +4,5 @@ metadata:
   name: app-config
 data:
   ENVIRONMENT: "development"
-  GATEWAY_HTTP_ADDR: ":8081"
+  HTTP_ADDR: ":8081"
+  RABBITMQ_URI: "amqp://flagdown:flagdown@rabbitmq:5672/"

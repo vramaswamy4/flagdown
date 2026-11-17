@@ -8,6 +8,13 @@ load('ext://restart_process', 'docker_build_with_restart')
 
 k8s_yaml('./infra/development/k8s/app-config.yaml')
 
+### Message broker ###
+
+# The services don't wait for RabbitMQ here: each one retries its connection
+# with backoff, so they start in any order, as they would in a real cluster.
+k8s_yaml('./infra/development/k8s/rabbitmq-deployment.yaml')
+k8s_resource('rabbitmq', port_forwards=['5672', '15672'], labels="infrastructure")
+
 ### End of K8s Config ###
 ### API Gateway ###
 
