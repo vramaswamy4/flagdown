@@ -2,17 +2,29 @@ package main
 
 import "net/http"
 
-func enableCORS(handler http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Methods", "Content-Type, Authorization")
+func routes(trips *tripHandlers) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /trip/preview", trips.previewTrip)
+	mux.HandleFunc("POST /trip/start", trips.startTrip)
+	mux.HandleFunc("/ws/drivers", handleDriversWebSocket)
+	mux.HandleFunc("/ws/riders", handleRidersWebSocket)
+	return withCORS(mux)
+}
 
-		// allow preflight requests from browser
-		if r.Method == "OPTIONS" {
-			w.WriteHeader(http.StatusOK)
+// withCORS lets the web app, served from another origin, call the gateway. It
+// wraps the whole mux so a preflight OPTIONS request is answered before a
+// method-specific route like "POST /trip/preview" can reject it with a 405.
+func withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Access-Control-Allow-Origin", "*")
+		h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		handler(w, r)
-	}
+		next.ServeHTTP(w, r)
+	})
 }

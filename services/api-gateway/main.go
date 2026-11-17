@@ -29,15 +29,9 @@ func main() {
 	defer tripClient.Close()
 	trips := &tripHandlers{trip: tripClient.Client}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /trip/preview", enableCORS(trips.previewTrip))
-	mux.HandleFunc("POST /trip/start", enableCORS(trips.startTrip))
-	mux.HandleFunc("/ws/drivers", handleDriversWebSocket)
-	mux.HandleFunc("/ws/riders", handleRidersWebSocket)
-
 	server := &http.Server{
 		Addr:    httpAddr,
-		Handler: mux,
+		Handler: routes(trips),
 	}
 
 	serverErrors := make(chan error, 1)
