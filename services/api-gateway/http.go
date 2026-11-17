@@ -2,87 +2,107 @@ package main
 
 import (
 	"encoding/json"
-	"flagdown/services/api-gateway/grpc_clients"
 	"flagdown/shared/contracts"
+	pb "flagdown/shared/proto/trip"
 	"log"
 	"net/http"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
-func handleTripStart(w http.ResponseWriter, r *http.Request) {
-	var reqBody startTripRequest
-	if err := json.NewDecoder(r.Body).Decode(&reqBody); err != nil {
-		http.Error(w, "failed to parse JSON data", http.StatusBadRequest)
-		return
-	}
+const maxRequestBody = 1 << 20 // trip requests are a few hundred bytes
 
-	defer r.Body.Close()
-
-	// validation
-
-	if reqBody.UserID == "" {
-		http.Error(w, "User ID is required", http.StatusBadRequest)
-		return
-	}
-
-	if reqBody.RideFareID == "" {
-		http.Error(w, "Ridefare ID is required", http.StatusBadRequest)
-		return
-	}
-
-	tripService, err := grpc_clients.NewTripServiceClient()
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	defer tripService.Close()
-
-	trip, err := tripService.Client.CreateTrip(r.Context(), reqBody.toProto())
-	if err != nil {
-		log.Printf("Failed to start a trip %v", err)
-		http.Error(w, "Failed to start trip", http.StatusInternalServerError)
-		return
-	}
-
-	response := contracts.APIResponse{Data: trip}
-
-	writeJSON(w, http.StatusCreated, response)
-
+// tripHandlers serves the trip endpoints. One gRPC client is shared by every
+// request: grpc-go multiplexes calls over a single HTTP/2 connection.
+type tripHandlers struct {
+	trip pb.TripServiceClient
 }
 
-func handleTripPreview(w http.ResponseWriter, r *http.Request) {
-	var reqBody previewTripRequest
-	if err := json.NewDecoder(r.Body).Decode(&reqBody); err != nil {
-		http.Error(w, "failed to parse JSON data", http.StatusBadRequest)
+func (h *tripHandlers) startTrip(w http.ResponseWriter, r *http.Request) {
+	var req startTripRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.UserID == "" || req.RideFareID == "" {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "userID and rideFareID are required")
 		return
 	}
 
-	defer r.Body.Close()
-
-	// validation
-
-	if reqBody.UserID == "" {
-		http.Error(w, "User ID is required", http.StatusBadRequest)
-		return
-	}
-
-	tripService, err := grpc_clients.NewTripServiceClient()
+	trip, err := h.trip.CreateTrip(r.Context(), req.toProto())
 	if err != nil {
-		log.Fatal(err)
-	}
-
-	defer tripService.Close()
-
-	tripPreview, err := tripService.Client.PreviewTrip(r.Context(), reqBody.toProto())
-	if err != nil {
-		log.Printf("Failed to preview a trip %v", err)
-		http.Error(w, "Failed to preview trip", http.StatusInternalServerError)
+		writeGRPCError(w, "start trip", err)
 		return
 	}
 
-	// TODO: call trip service
+	writeJSON(w, http.StatusCreated, contracts.APIResponse{Data: trip})
+}
 
-	response := contracts.APIResponse{Data: tripPreview}
+func (h *tripHandlers) previewTrip(w http.ResponseWriter, r *http.Request) {
+	var req previewTripRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.UserID == "" {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "userID is required")
+		return
+	}
 
-	writeJSON(w, http.StatusCreated, response)
+	preview, err := h.trip.PreviewTrip(r.Context(), req.toProto())
+	if err != nil {
+		writeGRPCError(w, "preview trip", err)
+		return
+	}
 
+	writeJSON(w, http.StatusCreated, contracts.APIResponse{Data: preview})
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
+		return false
+	}
+	return true
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, contracts.APIResponse{Error: &contracts.APIError{Code: code, Message: message}})
+}
+
+// writeGRPCError turns a trip-service error into an HTTP response. The service
+// already chose a status code for each failure; this maps it to its HTTP
+// equivalent. Server-side failures are logged here and their details withheld.
+func writeGRPCError(w http.ResponseWriter, op string, err error) {
+	st := status.Convert(err)
+	httpStatus, code := httpStatusFor(st.Code())
+
+	message := st.Message()
+	if httpStatus >= 500 {
+		log.Printf("%s: %v", op, err)
+		if httpStatus == http.StatusInternalServerError {
+			message = op + " failed"
+		}
+	}
+	writeError(w, httpStatus, code, message)
+}
+
+func httpStatusFor(c codes.Code) (int, string) {
+	switch c {
+	case codes.InvalidArgument:
+		return http.StatusBadRequest, "invalid_argument"
+	case codes.NotFound:
+		return http.StatusNotFound, "not_found"
+	case codes.PermissionDenied:
+		return http.StatusForbidden, "permission_denied"
+	case codes.Unavailable:
+		return http.StatusServiceUnavailable, "unavailable"
+	case codes.DeadlineExceeded:
+		return http.StatusGatewayTimeout, "timeout"
+	case codes.Canceled:
+		// The client has already gone; nginx's 499 says so in the logs.
+		return 499, "canceled"
+	default:
+		return http.StatusInternalServerError, "internal"
+	}
 }

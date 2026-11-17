@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"flagdown/services/api-gateway/grpc_clients"
 	"flagdown/shared/env"
 )
 
@@ -19,9 +20,18 @@ var (
 func main() {
 	log.Println("Starting API Gateway")
 
+	// grpc.NewClient doesn't dial; it connects on the first call and reconnects
+	// on its own, so the gateway can start before the trip service is up.
+	tripClient, err := grpc_clients.NewTripServiceClient()
+	if err != nil {
+		log.Fatalf("trip service client: %v", err)
+	}
+	defer tripClient.Close()
+	trips := &tripHandlers{trip: tripClient.Client}
+
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /trip/preview", enableCORS(handleTripPreview))
-	mux.HandleFunc("POST /trip/start", enableCORS(handleTripStart))
+	mux.HandleFunc("POST /trip/preview", enableCORS(trips.previewTrip))
+	mux.HandleFunc("POST /trip/start", enableCORS(trips.startTrip))
 	mux.HandleFunc("/ws/drivers", handleDriversWebSocket)
 	mux.HandleFunc("/ws/riders", handleRidersWebSocket)
 
