@@ -2,13 +2,11 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"flagdown/services/trip-service/internal/domain"
 	tripTypes "flagdown/services/trip-service/pkg/types"
+	"flagdown/shared/env"
 	"flagdown/shared/proto/trip"
-	"flagdown/shared/types"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 
@@ -17,12 +15,17 @@ import (
 
 type service struct {
 	repo domain.TripRepository
-	svc  domain.TripService
+	osrm osrmClient
 }
 
 func NewService(repo domain.TripRepository) *service {
 	return &service{
 		repo: repo,
+		osrm: osrmClient{
+			baseURL: env.GetString("OSRM_URL", defaultOSRMURL),
+			timeout: defaultOSRMTimeout,
+			http:    &http.Client{},
+		},
 	}
 }
 
@@ -35,32 +38,6 @@ func (s *service) CreateTrip(ctx context.Context, fare *domain.RideFareModel) (*
 		Driver:   &trip.TripDriver{},
 	}
 	return s.repo.CreateTrip(ctx, t)
-}
-
-func (s *service) GetRoute(ctx context.Context, pickup *types.Coordinate, destination *types.Coordinate) (*tripTypes.OsrmApiResponse, error) {
-	url := fmt.Sprintf("http://router.project-osrm.org/route/v1/driving/%f,%f;%f,%f?overview=full&geometries=geojson",
-		pickup.Longitude, pickup.Latitude,
-		destination.Longitude, destination.Latitude,
-	)
-
-	resp, err := http.Get(url)
-
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch route from OSRM API: %v", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read teh response: %v", err)
-	}
-
-	var routeResp tripTypes.OsrmApiResponse
-	if err := json.Unmarshal(body, &routeResp); err != nil {
-		return nil, fmt.Errorf("failed to parse response: %v", err)
-	}
-
-	return &routeResp, nil
 }
 
 func (s *service) EstimatePackagesPriceWithRoute(route *tripTypes.OsrmApiResponse) []*domain.RideFareModel {
@@ -90,7 +67,7 @@ func (s *service) GenerateTripFares(ctx context.Context, rideFares []*domain.Rid
 		}
 
 		if err := s.repo.SaveRideFare(ctx, fare); err != nil {
-			return nil, fmt.Errorf("Failed to save trip fare %w", err)
+			return nil, fmt.Errorf("save ride fare: %w", err)
 		}
 		fares[i] = fare
 	}
@@ -98,18 +75,18 @@ func (s *service) GenerateTripFares(ctx context.Context, rideFares []*domain.Rid
 	return fares, nil
 }
 
+// GetAndValidateFare returns the fare a rider picked, if it exists and was
+// quoted to that rider: ErrFareNotFound or ErrFareNotOwned otherwise.
 func (s *service) GetAndValidateFare(ctx context.Context, fareID, userID string) (*domain.RideFareModel, error) {
 	fare, err := s.repo.GetRideFareByID(ctx, fareID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get trip fare: %w", err)
+		return nil, fmt.Errorf("get ride fare %s: %w", fareID, err)
 	}
-
 	if fare == nil {
-		return nil, fmt.Errorf("fare does not exist")
+		return nil, domain.ErrFareNotFound
 	}
-
-	if userID != fare.UserID {
-		return nil, fmt.Errorf("fare does not belong to the user")
+	if fare.UserID != userID {
+		return nil, domain.ErrFareNotOwned
 	}
 	return fare, nil
 }

@@ -5,8 +5,12 @@ import (
 )
 
 // OsrmApiResponse is the part of OSRM's /route response the trip service uses.
+// Code is "Ok" on success; on failure it names the problem ("NoRoute",
+// "InvalidValue", ...) and Message explains it.
 type OsrmApiResponse struct {
-	Routes []OsrmRoute `json:"routes"`
+	Code    string      `json:"code"`
+	Message string      `json:"message"`
+	Routes  []OsrmRoute `json:"routes"`
 }
 
 type OsrmRoute struct {

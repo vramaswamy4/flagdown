@@ -7,4 +7,8 @@ import "errors"
 var (
 	ErrFareNotFound = errors.New("ride fare not found")
 	ErrFareNotOwned = errors.New("ride fare belongs to another user")
+
+	ErrInvalidCoordinates = errors.New("invalid coordinates")
+	ErrRouteNotFound      = errors.New("no route between these points")
+	ErrRoutingUnavailable = errors.New("routing service unavailable")
 )
