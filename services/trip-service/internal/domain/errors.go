@@ -1,0 +1,10 @@
+package domain
+
+import "errors"
+
+// Errors the service layer returns so callers can tell failures apart with
+// errors.Is. The gRPC handler maps each one to a status code.
+var (
+	ErrFareNotFound = errors.New("ride fare not found")
+	ErrFareNotOwned = errors.New("ride fare belongs to another user")
+)
