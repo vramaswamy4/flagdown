@@ -7,24 +7,29 @@ on:
 jobs:
   go:
     runs-on: ubuntu-latest
+    services:
+      # Broker integration tests skip when no broker is configured; CI runs a
+      # real one so they don't.
+      rabbitmq:
+        image: rabbitmq:4
+        env:
+          RABBITMQ_DEFAULT_USER: flagdown
+          RABBITMQ_DEFAULT_PASS: flagdown
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 20
+    env:
+      RABBITMQ_URI: amqp://flagdown:flagdown@localhost:5672/
     steps:
       - uses: actions/checkout@v4
-      - name: Detect Go modules
-        id: mods
-        run: |
-          if [ -n "$(find . -name go.mod -not -path '*/vendor/*' -print -quit)" ]; then echo "found=true" >> "$GITHUB_OUTPUT"; else echo "found=false" >> "$GITHUB_OUTPUT"; fi
-        shell: bash
       - uses: actions/setup-go@v5
-        if: steps.mods.outputs.found == 'true'
         with:
-          go-version: "1.23"
-      - name: Vet and test every module
-        if: steps.mods.outputs.found == 'true'
-        run: |
-          set -e
-          for m in $(find . -name go.mod -not -path '*/vendor/*' -exec dirname {} \;); do
-            echo "== $m"; (cd "$m" && go vet ./... && go test ./... -race -count=1)
-          done
-      - name: Nothing to test yet
-        if: steps.mods.outputs.found == 'false'
-        run: echo "No go.mod found; skipping."
+          go-version-file: go.mod
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./... -race -count=1

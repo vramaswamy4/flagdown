@@ -1,0 +1,170 @@
+package messaging
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flagdown/shared/contracts"
+	"os"
+	"testing"
+	"time"
+
+	amqp "github.com/rabbitmq/amqp091-go"
+)
+
+// These tests need a real broker. CI runs one as a service container; locally,
+// `tilt up` port-forwards the cluster's:
+//
+//	RABBITMQ_URI=amqp://flagdown:flagdown@localhost:5672/ go test ./shared/messaging/
+func connect(t *testing.T) *Broker {
+	t.Helper()
+	uri := os.Getenv("RABBITMQ_URI")
+	if uri == "" {
+		t.Skip("RABBITMQ_URI not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	b, err := Connect(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { b.Close() })
+	return b
+}
+
+// privateQueue declares a server-named queue bound to key, deleted when the
+// test disconnects. It gets its own copy of every matching message, so a
+// running service consuming the real queues can't take them first.
+func privateQueue(t *testing.T, b *Broker, key string) string {
+	t.Helper()
+	ch, err := b.conn.Channel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ch.Close() })
+	q, err := ch.QueueDeclare("", false, true, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ch.QueueBind(q.Name, key, TripExchange, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	return q.Name
+}
+
+// consumeInto runs Consume in the background and forwards each message to a
+// channel, returning the handler's result from the results function.
+func consumeInto(t *testing.T, b *Broker, queue string, result func(contracts.AmqpMessage) error) <-chan contracts.AmqpMessage {
+	t.Helper()
+	got := make(chan contracts.AmqpMessage, 10)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go b.Consume(ctx, queue, func(ctx context.Context, msg contracts.AmqpMessage) error {
+		got <- msg
+		return result(msg)
+	})
+	return got
+}
+
+func next(t *testing.T, ch <-chan contracts.AmqpMessage) contracts.AmqpMessage {
+	t.Helper()
+	select {
+	case m := <-ch:
+		return m
+	case <-time.After(5 * time.Second):
+		t.Fatal("no message within 5s")
+		return contracts.AmqpMessage{}
+	}
+}
+
+func TestPublishAndConsume(t *testing.T) {
+	b := connect(t)
+	queue := privateQueue(t, b, contracts.TripEventCreated)
+	got := consumeInto(t, b, queue, func(contracts.AmqpMessage) error { return nil })
+
+	data := json.RawMessage(`{"trip":{"id":"t1","userID":"rider-1"}}`)
+	if err := b.Publish(context.Background(), contracts.TripEventCreated, contracts.AmqpMessage{OwnerID: "rider-1", Data: data}); err != nil {
+		t.Fatal(err)
+	}
+
+	msg := next(t, got)
+	if msg.OwnerID != "rider-1" || string(msg.Data) != string(data) {
+		t.Errorf("got %+v", msg)
+	}
+}
+
+// A handler that fails must not get the same message again and again; the
+// consumer has to keep going with the next one.
+func TestFailedMessageIsNotRedeliveredForever(t *testing.T) {
+	b := connect(t)
+	queue := privateQueue(t, b, contracts.TripEventCreated)
+	got := consumeInto(t, b, queue, func(msg contracts.AmqpMessage) error {
+		if msg.OwnerID == "poison" {
+			return errors.New("always fails")
+		}
+		return nil
+	})
+
+	ctx := context.Background()
+	_ = b.Publish(ctx, contracts.TripEventCreated, contracts.AmqpMessage{OwnerID: "poison", Data: json.RawMessage(`{}`)})
+	_ = b.Publish(ctx, contracts.TripEventCreated, contracts.AmqpMessage{OwnerID: "fine", Data: json.RawMessage(`{}`)})
+
+	if first := next(t, got); first.OwnerID != "poison" {
+		t.Fatalf("first message = %q", first.OwnerID)
+	}
+	if second := next(t, got); second.OwnerID != "fine" {
+		t.Errorf("second message = %q, want the next one rather than a redelivery", second.OwnerID)
+	}
+}
+
+func TestMalformedMessageIsSkipped(t *testing.T) {
+	b := connect(t)
+	queue := privateQueue(t, b, contracts.TripEventCreated)
+	got := consumeInto(t, b, queue, func(contracts.AmqpMessage) error { return nil })
+
+	ctx := context.Background()
+	err := b.ch.PublishWithContext(ctx, TripExchange, contracts.TripEventCreated, false, false, amqp.Publishing{Body: []byte("not json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = b.Publish(ctx, contracts.TripEventCreated, contracts.AmqpMessage{OwnerID: "after", Data: json.RawMessage(`{}`)})
+
+	if msg := next(t, got); msg.OwnerID != "after" {
+		t.Errorf("got %+v, want the valid message after the malformed one", msg)
+	}
+}
+
+func TestTopologyIsDeclaredOnConnect(t *testing.T) {
+	b := connect(t)
+	ch, err := b.conn.Channel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ch.Close()
+
+	for queue := range workQueues {
+		// A passive declare fails if the queue doesn't exist, without creating it.
+		if _, err := ch.QueueDeclarePassive(queue, true, false, false, false, nil); err != nil {
+			t.Errorf("queue %s: %v", queue, err)
+		}
+	}
+}
+
+// Connect keeps retrying while the broker is unreachable, but gives up when
+// its context does. This one needs no broker.
+func TestConnectGivesUpWithItsContext(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, err := Connect(ctx, "amqp://flagdown:flagdown@127.0.0.1:1/")
+	if err == nil {
+		t.Fatal("connected to a port nothing listens on")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("got %v, want it to end with the context's deadline", err)
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Errorf("took %v; it should stop when the context does", time.Since(start))
+	}
+}

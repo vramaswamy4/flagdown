@@ -1,9 +1,23 @@
 package contracts
 
-// AmqpMessage is the message structure for AMQP.
+import (
+	"encoding/json"
+	pb "flagdown/shared/proto/trip"
+)
+
+// AmqpMessage is the envelope for every message on the broker. OwnerID is the
+// user the message concerns, so the gateway can find their WebSocket without
+// the publisher knowing sockets exist. Data is embedded JSON rather than
+// []byte, which encoding/json would base64-encode into something unreadable
+// in RabbitMQ's management UI.
 type AmqpMessage struct {
-	OwnerID string `json:"ownerId"`
-	Data    []byte `json:"data"`
+	OwnerID string          `json:"ownerId"`
+	Data    json.RawMessage `json:"data"`
+}
+
+// TripEventData is the payload of trip.event.* messages.
+type TripEventData struct {
+	Trip *pb.Trip `json:"trip"`
 }
 
 // Routing keys - using consistent event/command patterns
