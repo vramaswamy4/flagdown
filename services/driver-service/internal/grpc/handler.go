@@ -29,6 +29,7 @@ func (h *handler) RegisterDriver(ctx context.Context, req *pb.RegisterDriverRequ
 	if err != nil {
 		return nil, toStatus(err, "register driver")
 	}
+	log.Printf("driver %s online: %s, %s, %s", d.ID, d.PackageSlug, d.Name, d.CarPlate)
 	return &pb.RegisterDriverResponse{Driver: toProto(d)}, nil
 }
 
@@ -36,6 +37,7 @@ func (h *handler) UnregisterDriver(ctx context.Context, req *pb.UnregisterDriver
 	if err := h.service.Unregister(ctx, req.GetDriverID()); err != nil {
 		return nil, toStatus(err, "unregister driver")
 	}
+	log.Printf("driver %s offline", req.GetDriverID())
 	return &pb.UnregisterDriverResponse{}, nil
 }
 
