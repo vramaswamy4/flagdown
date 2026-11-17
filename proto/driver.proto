@@ -1,0 +1,55 @@
+syntax = "proto3";
+
+package driver;
+
+option go_package = "shared/proto/driver;driver";
+
+// DriverService tracks which drivers are online, for which ride package, and
+// where they are. The gateway calls it as driver WebSockets connect, report
+// positions and disconnect.
+service DriverService {
+    rpc RegisterDriver(RegisterDriverRequest) returns (RegisterDriverResponse);
+    rpc UnregisterDriver(UnregisterDriverRequest) returns (UnregisterDriverResponse);
+    rpc UpdateDriverLocation(UpdateDriverLocationRequest) returns (UpdateDriverLocationResponse);
+}
+
+message Location {
+    double latitude = 1;
+    double longitude = 2;
+}
+
+// Field names match the web app's Driver type, which is decoded straight from
+// this message's JSON.
+message Driver {
+    string id = 1;
+    string name = 2;
+    string profilePicture = 3;
+    string carPlate = 4;
+    string packageSlug = 5;
+    string geohash = 6;
+    Location location = 7;
+}
+
+message RegisterDriverRequest {
+    string driverID = 1;
+    string packageSlug = 2;
+}
+
+message RegisterDriverResponse {
+    Driver driver = 1;
+}
+
+message UnregisterDriverRequest {
+    string driverID = 1;
+}
+
+message UnregisterDriverResponse {}
+
+message UpdateDriverLocationRequest {
+    string driverID = 1;
+    Location location = 2;
+}
+
+message UpdateDriverLocationResponse {
+    Driver driver = 1;
+}
