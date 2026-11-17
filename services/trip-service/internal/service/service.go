@@ -14,13 +14,15 @@ import (
 )
 
 type service struct {
-	repo domain.TripRepository
-	osrm osrmClient
+	repo   domain.TripRepository
+	events domain.EventPublisher
+	osrm   osrmClient
 }
 
-func NewService(repo domain.TripRepository) *service {
+func NewService(repo domain.TripRepository, events domain.EventPublisher) *service {
 	return &service{
-		repo: repo,
+		repo:   repo,
+		events: events,
 		osrm: osrmClient{
 			baseURL: env.GetString("OSRM_URL", defaultOSRMURL),
 			timeout: defaultOSRMTimeout,
@@ -29,6 +31,8 @@ func NewService(repo domain.TripRepository) *service {
 	}
 }
 
+// CreateTrip saves a trip for the fare the rider picked and announces it, which
+// starts the search for a driver.
 func (s *service) CreateTrip(ctx context.Context, fare *domain.RideFareModel) (*domain.TripModel, error) {
 	t := &domain.TripModel{
 		ID:       primitive.NewObjectID(),
@@ -37,7 +41,18 @@ func (s *service) CreateTrip(ctx context.Context, fare *domain.RideFareModel) (*
 		RideFare: fare,
 		Driver:   &trip.TripDriver{},
 	}
-	return s.repo.CreateTrip(ctx, t)
+	saved, err := s.repo.CreateTrip(ctx, t)
+	if err != nil {
+		return nil, fmt.Errorf("save trip: %w", err)
+	}
+
+	// A trip nobody hears about never gets a driver, so a failed announcement
+	// fails the request. The saved trip is left behind; making the save and the
+	// announcement atomic needs an outbox.
+	if err := s.events.TripCreated(ctx, saved); err != nil {
+		return nil, fmt.Errorf("announce trip %s: %w", saved.ID.Hex(), err)
+	}
+	return saved, nil
 }
 
 func (s *service) EstimatePackagesPriceWithRoute(route *tripTypes.OsrmApiResponse) []*domain.RideFareModel {

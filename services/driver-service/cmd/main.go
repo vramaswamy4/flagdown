@@ -2,24 +2,29 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flagdown/services/driver-service/internal/events"
 	"flagdown/services/driver-service/internal/grpc"
 	"flagdown/services/driver-service/internal/index"
 	"flagdown/services/driver-service/internal/service"
 	"flagdown/shared/env"
+	"flagdown/shared/messaging"
 	"log"
 	"net"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 
 	grpcserver "google.golang.org/grpc"
 )
 
-var grpcAddr = env.GetString("GRPC_ADDR", ":9092")
+var (
+	grpcAddr    = env.GetString("GRPC_ADDR", ":9092")
+	rabbitmqURI = env.GetString("RABBITMQ_URI", "amqp://flagdown:flagdown@localhost:5672/")
+)
 
 func main() {
-	svc := service.New(index.NewMemory())
-
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -30,6 +35,35 @@ func main() {
 		cancel()
 	}()
 
+	broker, err := messaging.Connect(ctx, rabbitmqURI)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer broker.Close()
+	log.Println("Connected to RabbitMQ")
+
+	// Either losing the broker or the consumer stopping on its own ends the
+	// process with a non-zero exit, so Kubernetes restarts it and it reconnects.
+	var failed atomic.Bool
+	go func() {
+		if err := <-broker.Closed(); err != nil {
+			log.Printf("RabbitMQ connection lost: %v", err)
+			failed.Store(true)
+			cancel()
+		}
+	}()
+
+	svc := service.New(index.NewMemory())
+
+	go func() {
+		err := events.NewTripConsumer(broker).Run(ctx)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			log.Printf("trip consumer stopped: %v", err)
+			failed.Store(true)
+			cancel()
+		}
+	}()
+
 	lis, err := net.Listen("tcp", grpcAddr)
 	if err != nil {
 		log.Fatalf("listen on %s: %v", grpcAddr, err)
@@ -37,7 +71,6 @@ func main() {
 
 	server := grpcserver.NewServer()
 	grpc.Register(server, svc)
-
 	log.Printf("Driver service listening on %s", lis.Addr())
 
 	go func() {
@@ -50,4 +83,7 @@ func main() {
 	<-ctx.Done()
 	log.Println("Shutting down the driver service")
 	server.GracefulStop()
+	if failed.Load() {
+		os.Exit(1)
+	}
 }
