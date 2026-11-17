@@ -16,7 +16,7 @@ type OsrmRoute struct {
 }
 
 type OsrmGeometry struct {
-	Coordinates [][]float64 `json:"coordinates"`
+	Coordinates [][]float64 `json:"coordinates"` // GeoJSON order: [longitude, latitude]
 }
 
 func (o *OsrmApiResponse) ToProto() *pb.Route {
@@ -25,8 +25,8 @@ func (o *OsrmApiResponse) ToProto() *pb.Route {
 	coordinates := make([]*pb.Coordinate, len(geometry))
 	for i, coord := range geometry {
 		coordinates[i] = &pb.Coordinate{
-			Latitude:  coord[0],
-			Longitude: coord[1],
+			Longitude: coord[0],
+			Latitude:  coord[1],
 		}
 	}
 
