@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flagdown/services/trip-service/internal/domain"
 	"testing"
+	"time"
 
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
@@ -15,6 +16,14 @@ type fakeRepo struct {
 
 func (f *fakeRepo) CreateTrip(ctx context.Context, trip *domain.TripModel) (*domain.TripModel, error) {
 	return trip, nil
+}
+
+func (f *fakeRepo) UpdateTrip(ctx context.Context, id string, change func(*domain.TripModel) error) (*domain.TripModel, error) {
+	return nil, domain.ErrTripNotFound
+}
+
+func (f *fakeRepo) ExpiredOffers(ctx context.Context, cutoff time.Time) ([]*domain.TripModel, error) {
+	return nil, nil
 }
 
 func (f *fakeRepo) SaveRideFare(ctx context.Context, fare *domain.RideFareModel) error {

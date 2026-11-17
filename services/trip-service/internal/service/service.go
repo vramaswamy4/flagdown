@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"time"
 
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
@@ -17,12 +18,14 @@ type service struct {
 	repo   domain.TripRepository
 	events domain.EventPublisher
 	osrm   osrmClient
+	now    func() time.Time // the clock, swappable in tests
 }
 
 func NewService(repo domain.TripRepository, events domain.EventPublisher) *service {
 	return &service{
 		repo:   repo,
 		events: events,
+		now:    time.Now,
 		osrm: osrmClient{
 			baseURL: env.GetString("OSRM_URL", defaultOSRMURL),
 			timeout: defaultOSRMTimeout,
@@ -37,7 +40,7 @@ func (s *service) CreateTrip(ctx context.Context, fare *domain.RideFareModel) (*
 	t := &domain.TripModel{
 		ID:       primitive.NewObjectID(),
 		UserID:   fare.UserID,
-		Status:   "pending",
+		Status:   domain.StatusPending,
 		RideFare: fare,
 		Driver:   &trip.TripDriver{},
 	}

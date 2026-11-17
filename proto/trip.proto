@@ -60,9 +60,11 @@ message Trip{
     string status = 4;
     string userID = 5;
     TripDriver driver = 6;
+    // Drivers who declined or let the offer time out; matching skips them.
+    repeated string declinedDriverIDs = 7;
 }
 
-// static drier object that is used to store the driver info
+// The driver assigned to a trip, as the rider sees them.
 message TripDriver{
     string id = 1;
     string name = 2;

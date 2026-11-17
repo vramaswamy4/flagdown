@@ -10,13 +10,24 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
+// fakePublisher records events per routing key.
 type fakePublisher struct {
-	created []*domain.TripModel
-	err     error
+	created, assigned, notInterested []*domain.TripModel
+	err                              error
 }
 
 func (f *fakePublisher) TripCreated(ctx context.Context, trip *domain.TripModel) error {
 	f.created = append(f.created, trip)
+	return f.err
+}
+
+func (f *fakePublisher) DriverAssigned(ctx context.Context, trip *domain.TripModel) error {
+	f.assigned = append(f.assigned, trip)
+	return f.err
+}
+
+func (f *fakePublisher) DriverNotInterested(ctx context.Context, trip *domain.TripModel) error {
+	f.notInterested = append(f.notInterested, trip)
 	return f.err
 }
 
@@ -38,7 +49,7 @@ func TestCreateTripAnnouncesTheTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(events.created) != 1 || events.created[0] != trip {
+	if len(events.created) != 1 || events.created[0].ID != trip.ID {
 		t.Fatalf("published %v, want exactly the created trip", events.created)
 	}
 	if trip.Status != "pending" || trip.UserID != "rider-1" {

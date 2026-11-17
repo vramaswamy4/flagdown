@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"flagdown/services/trip-service/internal/domain"
+	pb "flagdown/shared/proto/trip"
 	"sync"
 	"testing"
+	"time"
 
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
@@ -56,5 +58,63 @@ func TestConcurrentAccess(t *testing.T) {
 
 	if len(repo.rideFares) != 50 || len(repo.trips) != 50 {
 		t.Fatalf("got %d fares and %d trips, want 50 of each", len(repo.rideFares), len(repo.trips))
+	}
+}
+
+// An accept and a timeout can arrive for the same offer at the same moment,
+// on different goroutines. Exactly one may win; the other must see the result
+// and fail, not overwrite it. Run with -race.
+func TestUpdateTripIsAtomic(t *testing.T) {
+	for run := 0; run < 100; run++ {
+		repo := NewInmemRepository()
+		ctx := context.Background()
+		trip := &domain.TripModel{ID: primitive.NewObjectID(), Status: domain.StatusPending}
+		_, _ = repo.CreateTrip(ctx, trip)
+		id := trip.ID.Hex()
+		_, _ = repo.UpdateTrip(ctx, id, func(t *domain.TripModel) error { return t.RecordOffer("ana", time.Now()) })
+
+		var wg sync.WaitGroup
+		results := make([]error, 2)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, results[0] = repo.UpdateTrip(ctx, id, func(t *domain.TripModel) error { return t.Accept(&pb.TripDriver{Id: "ana"}) })
+		}()
+		go func() {
+			defer wg.Done()
+			_, results[1] = repo.UpdateTrip(ctx, id, func(t *domain.TripModel) error { return t.Decline("ana") })
+		}()
+		wg.Wait()
+
+		if (results[0] == nil) == (results[1] == nil) {
+			t.Fatalf("run %d: accept=%v decline=%v; want exactly one to succeed", run, results[0], results[1])
+		}
+		final, _ := repo.UpdateTrip(ctx, id, func(*domain.TripModel) error { return nil })
+		if results[0] == nil && final.Status != domain.StatusDriverAssigned {
+			t.Fatalf("run %d: accept won but status is %s", run, final.Status)
+		}
+		if results[1] == nil && (final.Status != domain.StatusPending || len(final.DeclinedDriverIDs) != 1) {
+			t.Fatalf("run %d: decline won but trip is %+v", run, final)
+		}
+	}
+}
+
+// A failed change must leave the stored trip exactly as it was.
+func TestFailedUpdateStoresNothing(t *testing.T) {
+	repo := NewInmemRepository()
+	ctx := context.Background()
+	trip := &domain.TripModel{ID: primitive.NewObjectID(), Status: domain.StatusPending}
+	_, _ = repo.CreateTrip(ctx, trip)
+
+	_, err := repo.UpdateTrip(ctx, trip.ID.Hex(), func(t *domain.TripModel) error {
+		t.Status = "half-changed"
+		return errors.New("validation failed")
+	})
+	if err == nil {
+		t.Fatal("want the change's error back")
+	}
+	got, _ := repo.UpdateTrip(ctx, trip.ID.Hex(), func(*domain.TripModel) error { return nil })
+	if got.Status != domain.StatusPending {
+		t.Errorf("status = %q; a failed change leaked into the store", got.Status)
 	}
 }

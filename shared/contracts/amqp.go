@@ -20,6 +20,21 @@ type TripEventData struct {
 	Trip *pb.Trip `json:"trip"`
 }
 
+// DriverTripRequestData is the payload of driver.cmd.trip_request: a trip
+// offered to one driver. The message's owner is that driver.
+type DriverTripRequestData struct {
+	Trip   *pb.Trip       `json:"trip"`
+	Driver *pb.TripDriver `json:"driver"`
+}
+
+// DriverTripResponseData is the payload of driver.cmd.trip_accept and
+// driver.cmd.trip_decline, in the shape the web app's driver screen sends it.
+type DriverTripResponseData struct {
+	TripID  string         `json:"tripID"`
+	RiderID string         `json:"riderID"`
+	Driver  *pb.TripDriver `json:"driver"`
+}
+
 // Routing keys - using consistent event/command patterns
 const (
 	// Trip events (trip.event.*)

@@ -1,4 +1,5 @@
-// Package events publishes the trip service's domain events to RabbitMQ.
+// Package events connects the trip service to the broker: it publishes the
+// trip lifecycle's events and consumes the messages that drive it.
 package events
 
 import (
@@ -18,12 +19,22 @@ func NewPublisher(broker *messaging.Broker) *Publisher {
 }
 
 func (p *Publisher) TripCreated(ctx context.Context, trip *domain.TripModel) error {
+	return p.publish(ctx, contracts.TripEventCreated, trip)
+}
+
+func (p *Publisher) DriverAssigned(ctx context.Context, trip *domain.TripModel) error {
+	return p.publish(ctx, contracts.TripEventDriverAssigned, trip)
+}
+
+func (p *Publisher) DriverNotInterested(ctx context.Context, trip *domain.TripModel) error {
+	return p.publish(ctx, contracts.TripEventDriverNotInterested, trip)
+}
+
+// Every trip event is owned by the rider, so the gateway can find their socket.
+func (p *Publisher) publish(ctx context.Context, key string, trip *domain.TripModel) error {
 	data, err := json.Marshal(contracts.TripEventData{Trip: trip.ToProto()})
 	if err != nil {
 		return err
 	}
-	return p.broker.Publish(ctx, contracts.TripEventCreated, contracts.AmqpMessage{
-		OwnerID: trip.UserID,
-		Data:    data,
-	})
+	return p.broker.Publish(ctx, key, contracts.AmqpMessage{OwnerID: trip.UserID, Data: data})
 }

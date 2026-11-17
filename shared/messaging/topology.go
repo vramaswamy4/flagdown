@@ -25,9 +25,13 @@ var workQueues = map[string][]string{
 	// The driver service matches a trip when it's created, and again when a
 	// driver declines or lets an offer time out.
 	FindAvailableDriversQueue: {contracts.TripEventCreated, contracts.TripEventDriverNotInterested},
-	// The trip service tracks each offer and the driver's answer to it. Offer and
-	// answer share one queue, so the offer is always processed first.
-	DriverTripResponseQueue: {contracts.DriverCmdTripRequest, contracts.DriverCmdTripAccept, contracts.DriverCmdTripDecline},
+	// The trip service tracks each offer and the driver's answer to it, and a
+	// search that ran out of drivers. Offer and answer share one queue, so the
+	// offer is always processed first.
+	DriverTripResponseQueue: {
+		contracts.DriverCmdTripRequest, contracts.DriverCmdTripAccept, contracts.DriverCmdTripDecline,
+		contracts.TripEventNoDriversFound,
+	},
 }
 
 func declareTopology(ch *amqp.Channel) error {

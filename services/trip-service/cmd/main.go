@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flagdown/services/trip-service/internal/grpc"
 	"flagdown/services/trip-service/internal/infrastructure/events"
 	"flagdown/services/trip-service/internal/infrastructure/repository"
@@ -14,6 +15,7 @@ import (
 	"os/signal"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	grpcserver "google.golang.org/grpc"
 )
@@ -21,6 +23,8 @@ import (
 var (
 	grpcAddr    = env.GetString("GRPC_ADDR", ":9093")
 	rabbitmqURI = env.GetString("RABBITMQ_URI", "amqp://flagdown:flagdown@localhost:5672/")
+	// How long a driver has to answer an offer before it goes to the next one.
+	offerTimeout = time.Duration(env.GetInt("OFFER_TIMEOUT_SECONDS", 15)) * time.Second
 )
 
 func main() {
@@ -43,16 +47,40 @@ func main() {
 
 	// The client library doesn't reconnect. Losing the broker stops the service
 	// with a non-zero exit, Kubernetes restarts it, and Connect retries.
-	var brokerLost atomic.Bool
+	var failed atomic.Bool
 	go func() {
 		if err := <-broker.Closed(); err != nil {
 			log.Printf("RabbitMQ connection lost: %v", err)
-			brokerLost.Store(true)
+			failed.Store(true)
 			cancel()
 		}
 	}()
 
 	svc := service.NewService(repository.NewInmemRepository(), events.NewPublisher(broker))
+
+	go func() {
+		err := events.NewConsumer(broker, svc).Run(ctx)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			log.Printf("trip consumer stopped: %v", err)
+			failed.Store(true)
+			cancel()
+		}
+	}()
+
+	// Offers nobody answers expire; checking every couple of seconds keeps the
+	// wait close to offerTimeout.
+	go func() {
+		tick := time.NewTicker(2 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				svc.ExpireOffers(ctx, offerTimeout)
+			}
+		}
+	}()
 
 	lis, err := net.Listen("tcp", grpcAddr)
 	if err != nil {
@@ -73,7 +101,7 @@ func main() {
 	<-ctx.Done()
 	log.Println("Shutting down the trip service")
 	server.GracefulStop()
-	if brokerLost.Load() {
+	if failed.Load() {
 		os.Exit(1)
 	}
 }
