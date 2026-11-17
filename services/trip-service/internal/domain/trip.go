@@ -27,7 +27,7 @@ type TripRepository interface {
 type TripService interface {
 	CreateTrip(ctx context.Context, fare *RideFareModel) (*TripModel, error)
 	GetRoute(ctx context.Context, pickup *types.Coordinate, destination *types.Coordinate) (*tripTypes.OsrmApiResponse, error)
-	EstimatePackagagesPriceWithRoute(route *tripTypes.OsrmApiResponse) []*RideFareModel
+	EstimatePackagesPriceWithRoute(route *tripTypes.OsrmApiResponse) []*RideFareModel
 	GenerateTripFares(
 		ctx context.Context,
 		fares []*RideFareModel,

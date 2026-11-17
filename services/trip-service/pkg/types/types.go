@@ -4,14 +4,19 @@ import (
 	pb "flagdown/shared/proto/trip"
 )
 
+// OsrmApiResponse is the part of OSRM's /route response the trip service uses.
 type OsrmApiResponse struct {
-	Routes []struct {
-		Distance float64 `json:"distance"`
-		Duration float64 `json:"duration"`
-		Geometry struct {
-			Coordinates [][]float64 `json:"coordinates"`
-		} `json:"geometry"`
-	} `json:"routes"`
+	Routes []OsrmRoute `json:"routes"`
+}
+
+type OsrmRoute struct {
+	Distance float64      `json:"distance"` // meters
+	Duration float64      `json:"duration"` // seconds
+	Geometry OsrmGeometry `json:"geometry"`
+}
+
+type OsrmGeometry struct {
+	Coordinates [][]float64 `json:"coordinates"`
 }
 
 func (o *OsrmApiResponse) ToProto() *pb.Route {
@@ -36,14 +41,16 @@ func (o *OsrmApiResponse) ToProto() *pb.Route {
 	}
 }
 
+// PricingConfig holds the rates added on top of each package's base fare, in
+// cents. OSRM reports meters and seconds; the fare estimate converts first.
 type PricingConfig struct {
-	PricePerUnitOfDistance float64
-	PricePerUnitOfTime     float64
+	CentsPerKm     float64
+	CentsPerMinute float64
 }
 
 func DefaultPricingConfig() *PricingConfig {
 	return &PricingConfig{
-		PricePerUnitOfDistance: 1.5,
-		PricePerUnitOfTime:     0.25,
+		CentsPerKm:     150, // $1.50 per km
+		CentsPerMinute: 25,  // $0.25 per minute
 	}
 }

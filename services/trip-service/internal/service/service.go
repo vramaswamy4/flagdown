@@ -9,6 +9,7 @@ import (
 	"flagdown/shared/types"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -62,7 +63,7 @@ func (s *service) GetRoute(ctx context.Context, pickup *types.Coordinate, destin
 	return &routeResp, nil
 }
 
-func (s *service) EstimatePackagagesPriceWithRoute(route *tripTypes.OsrmApiResponse) []*domain.RideFareModel {
+func (s *service) EstimatePackagesPriceWithRoute(route *tripTypes.OsrmApiResponse) []*domain.RideFareModel {
 	baseFares := getBaseFares()
 
 	estimatedFares := make([]*domain.RideFareModel, len(baseFares))
@@ -113,21 +114,19 @@ func (s *service) GetAndValidateFare(ctx context.Context, fareID, userID string)
 	return fare, nil
 }
 
+// estimateFareRoute prices one package for a route: the package's base fare
+// plus distance and time charges, rounded to whole cents.
 func estimateFareRoute(f *domain.RideFareModel, route *tripTypes.OsrmApiResponse) *domain.RideFareModel {
-	pricingCfg := tripTypes.DefaultPricingConfig()
-	carPackagePrice := f.TotalPriceInCents
-	distanceKm := route.Routes[0].Distance
-	durationInMinutes := route.Routes[0].Duration
+	pricing := tripTypes.DefaultPricingConfig()
+	distanceKm := route.Routes[0].Distance / 1000 // OSRM: meters
+	durationMin := route.Routes[0].Duration / 60  // OSRM: seconds
 
-	distanceFare := distanceKm * pricingCfg.PricePerUnitOfDistance
-	timeFare := durationInMinutes * pricingCfg.PricePerUnitOfTime
-	totalPrice := carPackagePrice + distanceFare + timeFare
+	total := f.TotalPriceInCents + distanceKm*pricing.CentsPerKm + durationMin*pricing.CentsPerMinute
 
 	return &domain.RideFareModel{
-		TotalPriceInCents: totalPrice,
+		TotalPriceInCents: math.Round(total),
 		PackageSlug:       f.PackageSlug,
 	}
-
 }
 
 func getBaseFares() []*domain.RideFareModel {
