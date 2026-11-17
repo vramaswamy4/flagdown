@@ -19,13 +19,20 @@ import (
 var connectRetry = retry.Config{MaxRetries: 20, InitialWait: time.Second, MaxWait: 10 * time.Second}
 
 type Broker struct {
-	conn *amqp.Connection
-	ch   *amqp.Channel // publishing; each consumer opens its own channel
+	conn     *amqp.Connection
+	ch       *amqp.Channel // publishing; each consumer opens its own channel
+	exchange string
 }
 
 // Connect dials RabbitMQ and declares the topology. It retries with backoff,
 // so a service can start before the broker is ready.
 func Connect(ctx context.Context, uri string) (*Broker, error) {
+	return connect(ctx, uri, TripExchange, declareTopology)
+}
+
+// connect lets tests use their own exchange, so test messages can never reach
+// the queues a running service consumes.
+func connect(ctx context.Context, uri, exchange string, declare func(*amqp.Channel) error) (*Broker, error) {
 	var conn *amqp.Connection
 	err := retry.WithBackoff(ctx, connectRetry, func() error {
 		c, err := amqp.Dial(uri)
@@ -44,11 +51,11 @@ func Connect(ctx context.Context, uri string) (*Broker, error) {
 		conn.Close()
 		return nil, fmt.Errorf("open channel: %w", err)
 	}
-	if err := declareTopology(ch); err != nil {
+	if err := declare(ch); err != nil {
 		conn.Close()
 		return nil, err
 	}
-	return &Broker{conn: conn, ch: ch}, nil
+	return &Broker{conn: conn, ch: ch, exchange: exchange}, nil
 }
 
 // Close closes the connection and every channel on it.
@@ -70,7 +77,7 @@ func (b *Broker) Publish(ctx context.Context, routingKey string, msg contracts.A
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", routingKey, err)
 	}
-	err = b.ch.PublishWithContext(ctx, TripExchange, routingKey, false, false, amqp.Publishing{
+	err = b.ch.PublishWithContext(ctx, b.exchange, routingKey, false, false, amqp.Publishing{
 		ContentType:  "application/json",
 		DeliveryMode: amqp.Persistent,
 		Body:         body,

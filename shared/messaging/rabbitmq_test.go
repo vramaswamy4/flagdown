@@ -16,15 +16,27 @@ import (
 // `tilt up` port-forwards the cluster's:
 //
 //	RABBITMQ_URI=amqp://flagdown:flagdown@localhost:5672/ go test ./shared/messaging/
-func connect(t *testing.T) *Broker {
+func brokerURI(t *testing.T) string {
 	t.Helper()
 	uri := os.Getenv("RABBITMQ_URI")
 	if uri == "" {
 		t.Skip("RABBITMQ_URI not set")
 	}
+	return uri
+}
+
+// testExchange is separate from the real "trip" exchange, so nothing a test
+// publishes reaches a queue that a running service consumes.
+const testExchange = "flagdown.test"
+
+// connectForTest connects with the test exchange and none of the real queues.
+func connectForTest(t *testing.T) *Broker {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	b, err := Connect(ctx, uri)
+	b, err := connect(ctx, brokerURI(t), testExchange, func(ch *amqp.Channel) error {
+		return ch.ExchangeDeclare(testExchange, amqp.ExchangeTopic, false, true, false, false, nil)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +58,7 @@ func privateQueue(t *testing.T, b *Broker, key string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ch.QueueBind(q.Name, key, TripExchange, false, nil); err != nil {
+	if err := ch.QueueBind(q.Name, key, b.exchange, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	return q.Name
@@ -78,7 +90,7 @@ func next(t *testing.T, ch <-chan contracts.AmqpMessage) contracts.AmqpMessage {
 }
 
 func TestPublishAndConsume(t *testing.T) {
-	b := connect(t)
+	b := connectForTest(t)
 	queue := privateQueue(t, b, contracts.TripEventCreated)
 	got := consumeInto(t, b, queue, func(contracts.AmqpMessage) error { return nil })
 
@@ -96,7 +108,7 @@ func TestPublishAndConsume(t *testing.T) {
 // A handler that fails must not get the same message again and again; the
 // consumer has to keep going with the next one.
 func TestFailedMessageIsNotRedeliveredForever(t *testing.T) {
-	b := connect(t)
+	b := connectForTest(t)
 	queue := privateQueue(t, b, contracts.TripEventCreated)
 	got := consumeInto(t, b, queue, func(msg contracts.AmqpMessage) error {
 		if msg.OwnerID == "poison" {
@@ -118,12 +130,12 @@ func TestFailedMessageIsNotRedeliveredForever(t *testing.T) {
 }
 
 func TestMalformedMessageIsSkipped(t *testing.T) {
-	b := connect(t)
+	b := connectForTest(t)
 	queue := privateQueue(t, b, contracts.TripEventCreated)
 	got := consumeInto(t, b, queue, func(contracts.AmqpMessage) error { return nil })
 
 	ctx := context.Background()
-	err := b.ch.PublishWithContext(ctx, TripExchange, contracts.TripEventCreated, false, false, amqp.Publishing{Body: []byte("not json")})
+	err := b.ch.PublishWithContext(ctx, b.exchange, contracts.TripEventCreated, false, false, amqp.Publishing{Body: []byte("not json")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,8 +146,15 @@ func TestMalformedMessageIsSkipped(t *testing.T) {
 	}
 }
 
+// Uses the real Connect, which declares the real topology; it publishes nothing.
 func TestTopologyIsDeclaredOnConnect(t *testing.T) {
-	b := connect(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	b, err := Connect(ctx, brokerURI(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
 	ch, err := b.conn.Channel()
 	if err != nil {
 		t.Fatal(err)
