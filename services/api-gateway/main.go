@@ -21,17 +21,25 @@ func main() {
 	log.Println("Starting API Gateway")
 
 	// grpc.NewClient doesn't dial; it connects on the first call and reconnects
-	// on its own, so the gateway can start before the trip service is up.
+	// on its own, so the gateway can start before the services it calls.
 	tripClient, err := grpc_clients.NewTripServiceClient()
 	if err != nil {
 		log.Fatalf("trip service client: %v", err)
 	}
 	defer tripClient.Close()
-	trips := &tripHandlers{trip: tripClient.Client}
+
+	driverClient, err := grpc_clients.NewDriverServiceClient()
+	if err != nil {
+		log.Fatalf("driver service client: %v", err)
+	}
+	defer driverClient.Close()
 
 	server := &http.Server{
-		Addr:    httpAddr,
-		Handler: routes(trips),
+		Addr: httpAddr,
+		Handler: routes(
+			&tripHandlers{trip: tripClient.Client},
+			&wsHandlers{driverService: driverClient.Client},
+		),
 	}
 
 	serverErrors := make(chan error, 1)

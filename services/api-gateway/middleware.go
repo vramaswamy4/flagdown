@@ -2,12 +2,12 @@ package main
 
 import "net/http"
 
-func routes(trips *tripHandlers) http.Handler {
+func routes(trips *tripHandlers, sockets *wsHandlers) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /trip/preview", trips.previewTrip)
 	mux.HandleFunc("POST /trip/start", trips.startTrip)
-	mux.HandleFunc("/ws/drivers", handleDriversWebSocket)
-	mux.HandleFunc("/ws/riders", handleRidersWebSocket)
+	mux.HandleFunc("GET /ws/drivers", sockets.drivers)
+	mux.HandleFunc("GET /ws/riders", sockets.riders)
 	return withCORS(mux)
 }
 
