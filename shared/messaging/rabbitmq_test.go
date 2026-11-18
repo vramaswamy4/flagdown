@@ -318,3 +318,66 @@ func TestConnectGivesUpWithItsContext(t *testing.T) {
 		t.Errorf("took %v; it should stop when the context does", time.Since(start))
 	}
 }
+
+// The property the system's crash safety rests on: a consumer that dies
+// holding a message it hasn't acked loses nothing. The broker hands the
+// message to the next consumer, marked as redelivered.
+func TestUnackedMessageIsRedeliveredWhenTheConsumerDies(t *testing.T) {
+	first := connectForTest(t)
+	queue := privateQueueShared(t, first, contracts.DriverCmdTripAccept)
+
+	// A consumer that receives the message and dies before acking it.
+	ch, err := first.conn.Channel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ch.Qos(1, 0, false)
+	deliveries, err := ch.Consume(queue, "", false, false, false, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = first.Publish(context.Background(), contracts.DriverCmdTripAccept, contracts.AmqpMessage{OwnerID: "driver-1", Data: json.RawMessage(`{"tripID":"t1"}`)})
+	select {
+	case d := <-deliveries:
+		if d.Redelivered {
+			t.Fatal("first delivery already marked redelivered")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("first consumer got nothing")
+	}
+	first.conn.Close() // the process dies; no ack was sent
+
+	// A new consumer, as if the pod had been restarted.
+	second := connectForTest(t)
+	got := consumeInto(t, second, queue, func(Message) error { return nil })
+	if msg := next(t, got); msg.OwnerID != "driver-1" || string(msg.Data) != `{"tripID":"t1"}` {
+		t.Errorf("redelivered %+v", msg)
+	}
+}
+
+// privateQueueShared is a named, non-exclusive queue that outlives the
+// connection that declared it, like a real work queue; deleted after the test.
+func privateQueueShared(t *testing.T, b *Broker, key string) string {
+	t.Helper()
+	ch, err := b.conn.Channel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ch.Close()
+	name := fmt.Sprintf("flagdown.test.redeliver.%d", time.Now().UnixNano())
+	if _, err := ch.QueueDeclare(name, true, false, false, false, nil); err != nil { // RabbitMQ 4 refuses transient shared queues
+		t.Fatal(err)
+	}
+	if err := ch.QueueBind(name, key, b.exchange, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup := connectForTest(t)
+		c, err := cleanup.conn.Channel()
+		if err == nil {
+			_, _ = c.QueueDelete(name, false, false, false)
+			c.Close()
+		}
+	})
+	return name
+}
