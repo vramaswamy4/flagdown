@@ -8,8 +8,8 @@ jobs:
   go:
     runs-on: ubuntu-latest
     services:
-      # Broker integration tests skip when no broker is configured; CI runs a
-      # real one so they don't.
+      # Integration tests skip when their dependency isn't configured; CI runs
+      # real ones so they don't.
       rabbitmq:
         image: rabbitmq:4
         env:
@@ -22,8 +22,18 @@ jobs:
           --health-interval 5s
           --health-timeout 10s
           --health-retries 20
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval db.runCommand({ping:1}).ok"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 20
     env:
       RABBITMQ_URI: amqp://flagdown:flagdown@localhost:5672/
+      MONGODB_URI: mongodb://localhost:27017
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

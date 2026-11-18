@@ -15,6 +15,11 @@ k8s_yaml('./infra/development/k8s/app-config.yaml')
 k8s_yaml('./infra/development/k8s/rabbitmq-deployment.yaml')
 k8s_resource('rabbitmq', port_forwards=['5672', '15672'], labels="infrastructure")
 
+### Database ###
+
+k8s_yaml('./infra/development/k8s/mongodb-deployment.yaml')
+k8s_resource('mongodb', port_forwards=['27017'], labels="infrastructure")
+
 ### End of K8s Config ###
 ### API Gateway ###
 

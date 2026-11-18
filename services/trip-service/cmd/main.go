@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"errors"
+	"flagdown/services/trip-service/internal/domain"
 	"flagdown/services/trip-service/internal/grpc"
 	"flagdown/services/trip-service/internal/infrastructure/events"
 	"flagdown/services/trip-service/internal/infrastructure/repository"
 	"flagdown/services/trip-service/internal/service"
 	"flagdown/shared/env"
 	"flagdown/shared/messaging"
+	"flagdown/shared/retry"
+	"fmt"
 	"log"
 	"net"
 	"os"
@@ -17,12 +20,18 @@ import (
 	"syscall"
 	"time"
 
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 	grpcserver "google.golang.org/grpc"
 )
 
 var (
 	grpcAddr    = env.GetString("GRPC_ADDR", ":9093")
 	rabbitmqURI = env.GetString("RABBITMQ_URI", "amqp://flagdown:flagdown@localhost:5672/")
+	// With no MONGODB_URI the service keeps trips in memory, which is fine for
+	// tests and lost on every restart.
+	mongoURI      = env.GetString("MONGODB_URI", "")
+	mongoDatabase = env.GetString("MONGODB_DATABASE", "flagdown")
 	// How long a driver has to answer an offer before it goes to the next one.
 	offerTimeout = time.Duration(env.GetInt("OFFER_TIMEOUT_SECONDS", 15)) * time.Second
 )
@@ -56,7 +65,13 @@ func main() {
 		}
 	}()
 
-	svc := service.NewService(repository.NewInmemRepository(), events.NewPublisher(broker))
+	repo, closeRepo, err := openRepository(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer closeRepo()
+
+	svc := service.NewService(repo, events.NewPublisher(broker))
 
 	go func() {
 		err := events.NewConsumer(broker, svc).Run(ctx)
@@ -104,4 +119,34 @@ func main() {
 	if failed.Load() {
 		os.Exit(1)
 	}
+}
+
+// openRepository connects to MongoDB if it's configured, waiting for it with
+// backoff like the broker connection, and falls back to memory otherwise.
+func openRepository(ctx context.Context) (domain.TripRepository, func(), error) {
+	if mongoURI == "" {
+		log.Println("MONGODB_URI not set: keeping trips in memory")
+		return repository.NewInmemRepository(), func() {}, nil
+	}
+
+	client, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+	if err != nil {
+		return nil, nil, fmt.Errorf("configure MongoDB client: %w", err)
+	}
+	// Connect doesn't touch the network; a ping does.
+	err = retry.WithBackoff(ctx, retry.Config{MaxRetries: 20, InitialWait: time.Second, MaxWait: 10 * time.Second}, func() error {
+		pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		return client.Ping(pingCtx, nil)
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("reach MongoDB: %w", err)
+	}
+
+	repo, err := repository.NewMongoRepository(ctx, client.Database(mongoDatabase))
+	if err != nil {
+		return nil, nil, err
+	}
+	log.Printf("Connected to MongoDB, database %s", mongoDatabase)
+	return repo, func() { _ = client.Disconnect(context.Background()) }, nil
 }

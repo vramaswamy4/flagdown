@@ -33,15 +33,15 @@ const (
 var ErrStaleTransition = errors.New("stale trip transition")
 
 type TripModel struct {
-	ID       primitive.ObjectID
-	UserID   string
-	Status   string
-	RideFare *RideFareModel
-	Driver   *pb.TripDriver
+	ID       primitive.ObjectID `bson:"_id"`
+	UserID   string             `bson:"userID"`
+	Status   string             `bson:"status"`
+	RideFare *RideFareModel     `bson:"rideFare"`
+	Driver   *pb.TripDriver     `bson:"driver,omitempty"`
 
-	OfferedDriverID   string
-	OfferedAt         time.Time
-	DeclinedDriverIDs []string
+	OfferedDriverID   string    `bson:"offeredDriverID,omitempty"`
+	OfferedAt         time.Time `bson:"offeredAt"`
+	DeclinedDriverIDs []string  `bson:"declinedDriverIDs,omitempty"`
 }
 
 func (t *TripModel) RecordOffer(driverID string, at time.Time) error {
