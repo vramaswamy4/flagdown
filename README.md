@@ -151,12 +151,14 @@ The rider and driver screens use Leaflet, which is plenty for one route and a ha
 
 ## Chaos test
 
-The claim "the system recovers" is cheap, so there is a test for it. With a ride in flight — trip created, driver not yet assigned — the script deletes the trip-service pod and then asserts that:
+The claim "the system recovers" is cheap, so there is a test for it. `make chaos` drives a real rider and driver through the gateway. With a ride in flight — trip offered to the driver, not yet answered — it deletes the trip-service pod, has the driver accept while no trip service exists, and asserts that:
 
-1. Kubernetes restarts the pod,
-2. the unacked `driver.cmd.trip_accept` message is redelivered once the service is back,
-3. the trip reaches `driver_assigned` and the rider's socket gets the update,
-4. nothing was processed twice.
+1. Kubernetes replaces the pod,
+2. the `driver.cmd.trip_accept` message waits in the durable queue while nothing consumes it,
+3. the replacement assigns the driver and the rider's socket gets the update,
+4. nothing was processed twice: the trip document was written exactly three times (created, offered, assigned).
+
+It takes about two seconds. The one moment it can't hit reliably, a consumer dying while it holds a message it hasn't acked, has its own test against a real broker: it kills the consumer's connection and checks the message is redelivered.
 
 It passes because of choices made earlier, not because of anything in the test: trip state lives in MongoDB rather than in process memory, queues are durable with manual acks, startup connections retry with backoff, and handlers are idempotent on trip ID. The same run shows up on the Grafana dashboard as a gap in trip-service traffic and a short spike in queue depth that drains on recovery.
 
