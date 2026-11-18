@@ -34,9 +34,12 @@ type wsHandlers struct {
 	conns         *connections
 	broker        Publisher
 	positions     PositionPublisher
+	nearby        *nearby
 }
 
-// riders holds a rider's socket open so trip updates can be pushed to it.
+// riders holds a rider's socket open so trip updates can be pushed to it. The
+// rider reports where they are, and from then on the socket is also sent the
+// drivers around that point.
 func (h *wsHandlers) riders(w http.ResponseWriter, r *http.Request) {
 	userID := r.URL.Query().Get("userID")
 	if userID == "" {
@@ -54,13 +57,23 @@ func (h *wsHandlers) riders(w http.ResponseWriter, r *http.Request) {
 
 	cl := h.conns.add(userID, conn)
 	defer h.conns.remove(userID, cl)
+	defer h.nearby.removeRider(userID, cl)
 
-	// Riders send nothing the gateway acts on; reading is how a closed socket
-	// is noticed.
+	// Reading is also how a closed socket is noticed.
 	for {
-		if _, _, err := conn.ReadMessage(); err != nil {
+		var msg contracts.WSDriverMessage
+		if err := conn.ReadJSON(&msg); err != nil {
 			return
 		}
+		if msg.Type != contracts.DriverCmdLocation {
+			continue
+		}
+		lat, lon, ok := parseLocation(msg.Data)
+		if !ok {
+			log.Printf("rider %s: malformed location message", userID)
+			continue
+		}
+		h.nearby.setRider(userID, cl, lat, lon)
 	}
 }
 
@@ -136,8 +149,9 @@ func (h *wsHandlers) drivers(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// The web app sends {"location": {...}, "geohash": "..."}. The geohash isn't
-// trusted; the package comes from this socket's registration, not the message.
+// Drivers and riders both send {"location": {...}}; a driver's message also
+// has a geohash, which isn't trusted. A driver's package comes from their
+// socket's registration, not the message.
 type driverLocationData struct {
 	Location *struct {
 		Latitude  float64 `json:"latitude"`
@@ -145,15 +159,23 @@ type driverLocationData struct {
 	} `json:"location"`
 }
 
-func (h *wsHandlers) publishPosition(ctx context.Context, driverID, packageSlug string, raw json.RawMessage) {
+// parseLocation reads a location message's point and checks it's on the globe.
+func parseLocation(raw json.RawMessage) (lat, lon float64, ok bool) {
 	var data driverLocationData
 	if err := json.Unmarshal(raw, &data); err != nil || data.Location == nil {
-		log.Printf("driver %s: malformed location message", driverID)
-		return
+		return 0, 0, false
 	}
-	lat, lon := data.Location.Latitude, data.Location.Longitude
+	lat, lon = data.Location.Latitude, data.Location.Longitude
 	if lat < -90 || lat > 90 || lon < -180 || lon > 180 {
-		log.Printf("driver %s: location out of range: %v, %v", driverID, lat, lon)
+		return 0, 0, false
+	}
+	return lat, lon, true
+}
+
+func (h *wsHandlers) publishPosition(ctx context.Context, driverID, packageSlug string, raw json.RawMessage) {
+	lat, lon, ok := parseLocation(raw)
+	if !ok {
+		log.Printf("driver %s: malformed location message", driverID)
 		return
 	}
 	h.positions.PublishPosition(ctx, contracts.DriverPosition{

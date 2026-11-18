@@ -56,6 +56,15 @@ export interface TripPreview {
 }
 
 
+// A driver near the rider, as the gateway streams them: where the car is,
+// not who drives it.
+export interface NearbyDriver {
+    id: string;
+    location: Coordinate;
+    geohash: string;
+    packageSlug: string;
+}
+
 export interface Driver {
     id: string;
     location: Coordinate;

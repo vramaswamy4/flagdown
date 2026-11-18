@@ -1,6 +1,5 @@
 'use client';
 
-import Image from 'next/image';
 import { useRiderStreamConnection } from '../hooks/useRiderStreamConnection';
 import { MapContainer, Marker, Popup, Rectangle, TileLayer } from 'react-leaflet'
 import L from 'leaflet';
@@ -188,20 +187,9 @@ export default function RiderMap({ onRouteSelected }: RiderMapProps) {
                             icon={driverMarker}
                         >
                             <Popup>
-                                Driver ID: {driver?.id}
+                                {driver?.packageSlug} nearby
                                 <br />
                                 Geohash: {driver?.geohash}
-                                <br />
-                                Name: {driver?.name}
-                                <br />
-                                Car Plate: {driver?.carPlate}
-                                <br />
-                                <Image
-                                    src={driver?.profilePicture}
-                                    alt={`${driver?.name}'s profile picture`}
-                                    width={100}
-                                    height={100}
-                                />
                             </Popup>
                         </Marker>
                     ))}

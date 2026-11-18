@@ -1,4 +1,4 @@
-import { Coordinate, Driver, Route, RouteFare, Trip } from "./types";
+import { Coordinate, Driver, NearbyDriver, Route, RouteFare, Trip } from "./types";
 
 
 // These are the endpoints the API Gateway must have for the frontend to work correctly
@@ -73,7 +73,7 @@ interface DriverAssignedRequest {
 
 interface DriverLocationRequest {
   type: TripEvents.DriverLocation;
-  data: Driver[];
+  data: NearbyDriver[];
 }
 
 interface DriverResponseToTripResponse {

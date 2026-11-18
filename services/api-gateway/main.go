@@ -64,6 +64,19 @@ func main() {
 	}
 	log.Println("Connected to Kafka")
 
+	// Positions back out of the stream, for riders' maps. A separate client:
+	// the producer's flush on shutdown shouldn't wait on a fetch.
+	following, err := stream.Connect(ctx, kafkaBrokers,
+		kgo.ConsumeTopics(contracts.DriverLocationsTopic),
+		kgo.ConsumeResetOffset(kgo.NewOffset().AtEnd()))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer following.Close()
+	near := newNearby()
+	go near.follow(ctx, following)
+	go near.push(ctx, nearbyEvery)
+
 	conns := newConnections()
 
 	// Losing the broker, or the subscription stopping, ends the process with a
@@ -86,7 +99,7 @@ func main() {
 		Addr: httpAddr,
 		Handler: routes(
 			&tripHandlers{trip: tripClient.Client},
-			&wsHandlers{driverService: driverClient.Client, conns: conns, broker: broker, positions: &kafkaPositions{cl: positions}},
+			&wsHandlers{driverService: driverClient.Client, conns: conns, broker: broker, positions: &kafkaPositions{cl: positions}, nearby: near},
 		),
 	}
 
