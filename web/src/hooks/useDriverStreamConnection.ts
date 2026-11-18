@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { WEBSOCKET_URL } from "../constants";
 import { Trip, Driver, CarPackageSlug } from '../types';
 import { ServerWsMessage, TripEvents, isValidWsMessage, isValidTripEvent, ClientWsMessage, BackendEndpoints } from '../contracts';
@@ -25,23 +25,34 @@ export const useDriverStreamConnection = ({
   const [ws, setWs] = useState<WebSocket | null>(null);
   const [driver, setDriver] = useState<Driver | null>(null);
 
+  // The latest position, read by the reporting timer. The socket effect only
+  // runs once per driver, so it can't capture the position directly.
+  const positionRef = useRef({ location, geohash });
+  useEffect(() => {
+    positionRef.current = { location, geohash };
+  }, [location, geohash]);
+
   useEffect(() => {
     if (!userID) return;
 
     const websocket = new WebSocket(`${WEBSOCKET_URL}${BackendEndpoints.WS_DRIVERS}?userID=${userID}&packageSlug=${packageSlug}`);
     setWs(websocket);
 
+    // Report the position every few seconds, as a driver app reporting GPS
+    // would. The backend takes a driver who goes quiet for 30 seconds off the
+    // map, so a single report on connect isn't enough.
+    const reportPosition = () => {
+      if (websocket.readyState !== WebSocket.OPEN || !positionRef.current.location) return;
+      websocket.send(JSON.stringify({
+        type: TripEvents.DriverLocation,
+        data: positionRef.current,
+      }));
+    };
+    let timer: ReturnType<typeof setInterval> | undefined;
+
     websocket.onopen = () => {
-      if (location) {
-        // Send initial location
-        websocket.send(JSON.stringify({
-          type: TripEvents.DriverLocation,
-          data: {
-            location,
-            geohash,
-          }
-        }));
-      }
+      reportPosition();
+      timer = setInterval(reportPosition, 5000);
     };
 
     websocket.onmessage = (event) => {
@@ -80,6 +91,7 @@ export const useDriverStreamConnection = ({
     };
 
     return () => {
+      clearInterval(timer);
       console.log('Closing WebSocket');
       if (websocket.readyState === WebSocket.OPEN) {
         websocket.close();
