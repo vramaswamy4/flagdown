@@ -11,6 +11,9 @@ spec:
     metadata:
       labels:
         app: trip-service
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9100"
     spec:
       containers:
         - name: trip-service
@@ -20,6 +23,8 @@ spec:
                 name: app-config
           ports:
             - containerPort: 9093
+            - containerPort: 9100
+              name: metrics
           readinessProbe:
             grpc:
               port: 9093

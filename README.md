@@ -161,7 +161,7 @@ The claim "the system recovers" is cheap, so there is a test for it. `make chaos
 
 It takes about two seconds. The one moment it can't hit reliably, a consumer dying while it holds a message it hasn't acked, has its own test against a real broker: it kills the consumer's connection and checks the message is redelivered.
 
-It passes because of choices made earlier, not because of anything in the test: trip state lives in MongoDB rather than in process memory, queues are durable with manual acks, startup connections retry with backoff, and handlers are idempotent on trip ID. The same run shows up on the Grafana dashboard as a gap in trip-service traffic and a short spike in queue depth that drains on recovery.
+It passes because of choices made earlier, not because of anything in the test: trip state lives in MongoDB rather than in process memory, queues are durable with manual acks, startup connections retry with backoff, and handlers are idempotent on trip ID. It's over in about two seconds, faster than Prometheus scrapes, so the dashboard shows little more than one trip-service pod replacing another. The queued accept is visible only to the test, which reads the queue straight from the broker.
 
 ## Stack, and why
 

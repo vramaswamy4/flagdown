@@ -27,6 +27,23 @@ k8s_resource('kafka', port_forwards=['29092'], labels="infrastructure")
 k8s_yaml('./infra/development/k8s/redis-deployment.yaml')
 k8s_resource('redis', port_forwards=['6379'], labels="infrastructure")
 
+### Observability ###
+
+k8s_yaml('./infra/development/k8s/prometheus-deployment.yaml')
+k8s_resource('prometheus', port_forwards=['9090'], labels="observability",
+             objects=['prometheus:serviceaccount', 'prometheus:clusterrole', 'prometheus:clusterrolebinding', 'prometheus-config:configmap'])
+
+# The dashboard JSON lives in the repo; this turns the folder into a ConfigMap,
+# and Tilt reapplies it when a file in it changes.
+k8s_yaml(local('kubectl create configmap grafana-dashboards --from-file=./infra/development/grafana --dry-run=client -o yaml', quiet=True))
+watch_file('./infra/development/grafana')
+k8s_yaml('./infra/development/k8s/grafana-deployment.yaml')
+# Host port 3001: the web app has 3000.
+k8s_resource('grafana', port_forwards=['3001:3000'], labels="observability",
+             objects=['grafana-provisioning:configmap', 'grafana-dashboards:configmap'])
+
+### End of Observability ###
+
 ### End of K8s Config ###
 ### API Gateway ###
 

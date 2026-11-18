@@ -35,6 +35,7 @@ spec:
             - containerPort: 5672
               name: amqp
             - containerPort: 15672
+            - containerPort: 15692
               name: management
           env:
             # Development credentials. RabbitMQ's built-in guest user only
@@ -86,3 +87,7 @@ spec:
     - port: 15672
       name: management
       targetPort: 15672
+    # The rabbitmq_prometheus plugin, on by default in the official image.
+    - port: 15692
+      name: prometheus
+      targetPort: 15692

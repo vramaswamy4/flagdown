@@ -11,6 +11,9 @@ spec:
     metadata:
       labels:
         app: location-consumer
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8090"
     spec:
       containers:
         - name: location-consumer
