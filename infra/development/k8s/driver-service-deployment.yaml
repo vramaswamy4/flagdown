@@ -20,6 +20,15 @@ spec:
                 name: app-config
           ports:
             - containerPort: 9092
+          readinessProbe:
+            grpc:
+              port: 9092
+            periodSeconds: 5
+          livenessProbe:
+            grpc:
+              port: 9092
+            initialDelaySeconds: 10
+            periodSeconds: 10
           resources:
             requests:
               memory: "64Mi"

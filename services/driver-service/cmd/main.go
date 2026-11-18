@@ -17,6 +17,8 @@ import (
 	"syscall"
 
 	grpcserver "google.golang.org/grpc"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 )
 
 var (
@@ -72,6 +74,8 @@ func main() {
 	}
 
 	server := grpcserver.NewServer()
+	healthServer := health.NewServer()
+	healthpb.RegisterHealthServer(server, healthServer)
 	grpc.Register(server, svc)
 	log.Printf("Driver service listening on %s", lis.Addr())
 
@@ -84,6 +88,9 @@ func main() {
 
 	<-ctx.Done()
 	log.Println("Shutting down the driver service")
+	// Report not-serving first, so the readiness probe fails and Kubernetes
+	// stops sending new calls while the in-flight ones finish.
+	healthServer.Shutdown()
 	server.GracefulStop()
 	if failed.Load() {
 		os.Exit(1)

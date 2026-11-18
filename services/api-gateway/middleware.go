@@ -8,6 +8,10 @@ func routes(trips *tripHandlers, sockets *wsHandlers) http.Handler {
 	mux.HandleFunc("POST /trip/start", trips.startTrip)
 	mux.HandleFunc("GET /ws/drivers", sockets.drivers)
 	mux.HandleFunc("GET /ws/riders", sockets.riders)
+	// For Kubernetes' probes: the process is up and serving HTTP.
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
 	return withCORS(mux)
 }
 
