@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -11,14 +12,19 @@ import (
 
 	"flagdown/services/api-gateway/grpc_clients"
 	"flagdown/shared/env"
+	"flagdown/shared/messaging"
 )
 
 var (
-	httpAddr = env.GetString("HTTP_ADDR", ":8081")
+	httpAddr    = env.GetString("HTTP_ADDR", ":8081")
+	rabbitmqURI = env.GetString("RABBITMQ_URI", "amqp://flagdown:flagdown@localhost:5672/")
 )
 
 func main() {
 	log.Println("Starting API Gateway")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	// grpc.NewClient doesn't dial; it connects on the first call and reconnects
 	// on its own, so the gateway can start before the services it calls.
@@ -34,16 +40,40 @@ func main() {
 	}
 	defer driverClient.Close()
 
+	broker, err := messaging.Connect(ctx, rabbitmqURI)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer broker.Close()
+	log.Println("Connected to RabbitMQ")
+
+	conns := newConnections()
+
+	// Losing the broker, or the subscription stopping, ends the process with a
+	// non-zero exit so Kubernetes restarts it and it reconnects. That drops
+	// every open socket, which in-process reconnection would avoid.
+	brokerFailed := make(chan error, 2)
+	go func() {
+		if err := <-broker.Closed(); err != nil {
+			brokerFailed <- err
+		}
+	}()
+	go func() {
+		err := broker.Subscribe(ctx, notificationKeys, notify(conns))
+		if err != nil && !errors.Is(err, context.Canceled) {
+			brokerFailed <- err
+		}
+	}()
+
 	server := &http.Server{
 		Addr: httpAddr,
 		Handler: routes(
 			&tripHandlers{trip: tripClient.Client},
-			&wsHandlers{driverService: driverClient.Client},
+			&wsHandlers{driverService: driverClient.Client, conns: conns, broker: broker},
 		),
 	}
 
 	serverErrors := make(chan error, 1)
-
 	go func() {
 		log.Printf("Server listening on %s", httpAddr)
 		serverErrors <- server.ListenAndServe()
@@ -52,19 +82,26 @@ func main() {
 	shutdown := make(chan os.Signal, 1)
 	signal.Notify(shutdown, os.Interrupt, syscall.SIGTERM)
 
+	exitCode := 0
 	select {
 	case err := <-serverErrors:
-		log.Printf("Error starting the server: %v", err)
-
+		log.Printf("HTTP server stopped: %v", err)
+		exitCode = 1
+	case err := <-brokerFailed:
+		log.Printf("RabbitMQ: %v", err)
+		exitCode = 1
 	case sig := <-shutdown:
-		log.Printf("server is shutting down due to %v signal:", sig)
+		log.Printf("Shutting down on %v", sig)
+	}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-
-		if err := server.Shutdown(ctx); err != nil {
-			log.Printf("could not stop the server gracefully: %v", err)
-			server.Close()
-		}
+	shutdownCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		log.Printf("could not stop the server gracefully: %v", err)
+		server.Close()
+	}
+	cancel()
+	if exitCode != 0 {
+		os.Exit(exitCode)
 	}
 }

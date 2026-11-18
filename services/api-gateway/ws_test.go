@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"flagdown/shared/contracts"
+	"flagdown/shared/messaging"
 	pb "flagdown/shared/proto/driver"
+	tripPb "flagdown/shared/proto/trip"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -53,11 +55,37 @@ func (f *fakeDriverService) UpdateDriverLocation(ctx context.Context, in *pb.Upd
 	return &pb.UpdateDriverLocationResponse{}, nil
 }
 
+// fakeBroker records what the gateway publishes.
+type fakeBroker struct {
+	published chan published
+}
+
+type published struct {
+	key string
+	msg contracts.AmqpMessage
+}
+
+func (f *fakeBroker) Publish(ctx context.Context, key string, msg contracts.AmqpMessage) error {
+	f.published <- published{key, msg}
+	return nil
+}
+
 func gatewayWith(t *testing.T, drivers *fakeDriverService) string {
 	t.Helper()
-	srv := httptest.NewServer(routes(&tripHandlers{trip: &fakeTripClient{t: t}}, &wsHandlers{driverService: drivers}))
+	url, _, _ := gatewayWithBroker(t, drivers)
+	return url
+}
+
+func gatewayWithBroker(t *testing.T, drivers *fakeDriverService) (string, *fakeBroker, *connections) {
+	t.Helper()
+	broker := &fakeBroker{published: make(chan published, 10)}
+	conns := newConnections()
+	srv := httptest.NewServer(routes(
+		&tripHandlers{trip: &fakeTripClient{t: t}},
+		&wsHandlers{driverService: drivers, conns: conns, broker: broker},
+	))
 	t.Cleanup(srv.Close)
-	return "ws" + strings.TrimPrefix(srv.URL, "http")
+	return "ws" + strings.TrimPrefix(srv.URL, "http"), broker, conns
 }
 
 func receive[T any](t *testing.T, ch <-chan T, what string) T {
@@ -175,5 +203,125 @@ func TestSocketsRejectBadRequestsBeforeUpgrading(t *testing.T) {
 			default:
 			}
 		})
+	}
+}
+
+func dialDriver(t *testing.T, url, id string) *websocket.Conn {
+	t.Helper()
+	conn, _, err := websocket.DefaultDialer.Dial(url+"/ws/drivers?userID="+id+"&packageSlug=sedan", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	var registration json.RawMessage
+	if err := conn.ReadJSON(&registration); err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+func TestDriverAnswersArePublished(t *testing.T) {
+	url, broker, _ := gatewayWithBroker(t, newFakeDriverService())
+	conn := dialDriver(t, url, "d1")
+
+	// Exactly what the web app's driver screen sends.
+	_ = conn.WriteMessage(websocket.TextMessage, []byte(
+		`{"type":"driver.cmd.trip_accept","data":{"tripID":"t1","riderID":"rider-1","driver":{"id":"d1","name":"Ana Torres","location":{"latitude":37.7,"longitude":-122.4}}}}`,
+	))
+	got := receive(t, broker.published, "published accept")
+	if got.key != contracts.DriverCmdTripAccept || got.msg.OwnerID != "d1" {
+		t.Errorf("published %s owned by %q", got.key, got.msg.OwnerID)
+	}
+	var data contracts.DriverTripResponseData
+	if err := json.Unmarshal(got.msg.Data, &data); err != nil || data.TripID != "t1" || data.Driver.GetId() != "d1" {
+		t.Errorf("payload = %s", got.msg.Data)
+	}
+}
+
+// One driver mustn't be able to answer an offer made to another.
+func TestAnswerForAnotherDriverIsIgnored(t *testing.T) {
+	url, broker, _ := gatewayWithBroker(t, newFakeDriverService())
+	conn := dialDriver(t, url, "d1")
+
+	_ = conn.WriteMessage(websocket.TextMessage, []byte(
+		`{"type":"driver.cmd.trip_accept","data":{"tripID":"t1","riderID":"rider-1","driver":{"id":"d2"}}}`,
+	))
+	_ = conn.WriteMessage(websocket.TextMessage, []byte(
+		`{"type":"driver.cmd.trip_decline","data":{"tripID":"t1","riderID":"rider-1","driver":{"id":"d1"}}}`,
+	))
+	// Only the decline, which names d1, gets through.
+	if got := receive(t, broker.published, "published decline"); got.key != contracts.DriverCmdTripDecline {
+		t.Errorf("published %s, want only the decline", got.key)
+	}
+}
+
+func TestNotificationsReachTheOwnersSocket(t *testing.T) {
+	url, _, conns := gatewayWithBroker(t, newFakeDriverService())
+
+	rider, _, err := websocket.DefaultDialer.Dial(url+"/ws/riders?userID=rider-1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rider.Close()
+	driver := dialDriver(t, url, "d1")
+
+	// Wait until both sockets are registered.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		conns.mu.RLock()
+		n := len(conns.users)
+		conns.mu.RUnlock()
+		if n == 2 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	handler := notify(conns)
+	ctx := context.Background()
+
+	// The rider reads the trip itself, with data.driver on driver_assigned.
+	assigned, _ := json.Marshal(contracts.TripEventData{Trip: &tripPb.Trip{Id: "t1", Driver: &tripPb.TripDriver{Id: "d1", Name: "Ana Torres"}}})
+	_ = handler(ctx, messaging.Message{RoutingKey: contracts.TripEventDriverAssigned, AmqpMessage: contracts.AmqpMessage{OwnerID: "rider-1", Data: assigned}})
+
+	var riderMsg struct {
+		Type string `json:"type"`
+		Data struct {
+			Driver struct {
+				Name string `json:"name"`
+			} `json:"driver"`
+		} `json:"data"`
+	}
+	_ = rider.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if err := rider.ReadJSON(&riderMsg); err != nil {
+		t.Fatal(err)
+	}
+	if riderMsg.Type != contracts.TripEventDriverAssigned || riderMsg.Data.Driver.Name != "Ana Torres" {
+		t.Errorf("rider got %+v", riderMsg)
+	}
+
+	// The driver reads data.trip on an offer.
+	offer, _ := json.Marshal(contracts.DriverTripRequestData{Trip: &tripPb.Trip{Id: "t1"}, Driver: &tripPb.TripDriver{Id: "d1"}})
+	_ = handler(ctx, messaging.Message{RoutingKey: contracts.DriverCmdTripRequest, AmqpMessage: contracts.AmqpMessage{OwnerID: "d1", Data: offer}})
+
+	var driverMsg struct {
+		Type string `json:"type"`
+		Data struct {
+			Trip struct {
+				ID string `json:"id"`
+			} `json:"trip"`
+		} `json:"data"`
+	}
+	_ = driver.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if err := driver.ReadJSON(&driverMsg); err != nil {
+		t.Fatal(err)
+	}
+	if driverMsg.Type != contracts.DriverCmdTripRequest || driverMsg.Data.Trip.ID != "t1" {
+		t.Errorf("driver got %+v", driverMsg)
+	}
+
+	// Someone connected to another replica: dropped here without error.
+	if err := handler(ctx, messaging.Message{RoutingKey: contracts.TripEventCreated, AmqpMessage: contracts.AmqpMessage{OwnerID: "elsewhere", Data: assigned}}); err != nil {
+		t.Errorf("message for another replica's user: %v", err)
 	}
 }
