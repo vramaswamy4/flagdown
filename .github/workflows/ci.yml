@@ -31,9 +31,31 @@ jobs:
           --health-interval 5s
           --health-timeout 10s
           --health-retries 20
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      # The image's defaults are a single KRaft broker advertising
+      # localhost:9092, which is right for a client on the runner.
+      kafka:
+        image: apache/kafka:3.9.0
+        ports:
+          - 9092:9092
+        options: >-
+          --health-cmd "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 30
     env:
       RABBITMQ_URI: amqp://flagdown:flagdown@localhost:5672/
       MONGODB_URI: mongodb://localhost:27017
+      REDIS_ADDR: localhost:6379
+      KAFKA_BROKERS: localhost:9092
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
