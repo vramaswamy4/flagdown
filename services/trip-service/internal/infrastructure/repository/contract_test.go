@@ -73,7 +73,7 @@ func runContract(t *testing.T, newRepo func(*testing.T) domain.TripRepository) {
 	}
 	read := func(t *testing.T, repo domain.TripRepository, id string) *domain.TripModel {
 		t.Helper()
-		trip, err := repo.UpdateTrip(ctx, id, func(*domain.TripModel) error { return nil })
+		trip, err := repo.GetTrip(ctx, id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -147,7 +147,10 @@ func runContract(t *testing.T, newRepo func(*testing.T) domain.TripRepository) {
 		repo := newRepo(t)
 		for _, id := range []string{primitive.NewObjectID().Hex(), "not-an-id"} {
 			if _, err := repo.UpdateTrip(ctx, id, func(*domain.TripModel) error { return nil }); !errors.Is(err, domain.ErrTripNotFound) {
-				t.Errorf("%q: got %v, want ErrTripNotFound", id, err)
+				t.Errorf("update %q: got %v, want ErrTripNotFound", id, err)
+			}
+			if _, err := repo.GetTrip(ctx, id); !errors.Is(err, domain.ErrTripNotFound) {
+				t.Errorf("get %q: got %v, want ErrTripNotFound", id, err)
 			}
 		}
 	})

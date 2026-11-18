@@ -18,6 +18,10 @@ func (f *fakeRepo) CreateTrip(ctx context.Context, trip *domain.TripModel) (*dom
 	return trip, nil
 }
 
+func (f *fakeRepo) GetTrip(ctx context.Context, id string) (*domain.TripModel, error) {
+	return nil, domain.ErrTripNotFound
+}
+
 func (f *fakeRepo) UpdateTrip(ctx context.Context, id string, change func(*domain.TripModel) error) (*domain.TripModel, error) {
 	return nil, domain.ErrTripNotFound
 }

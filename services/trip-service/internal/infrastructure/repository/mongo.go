@@ -74,6 +74,22 @@ func (r *mongoRepository) CreateTrip(ctx context.Context, trip *domain.TripModel
 	return cloneTrip(trip), nil
 }
 
+func (r *mongoRepository) GetTrip(ctx context.Context, id string) (*domain.TripModel, error) {
+	oid, err := primitive.ObjectIDFromHex(id)
+	if err != nil {
+		return nil, domain.ErrTripNotFound
+	}
+	var doc tripDocument
+	err = r.trips.FindOne(ctx, bson.M{"_id": oid}).Decode(&doc)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, domain.ErrTripNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find trip: %w", err)
+	}
+	return &doc.TripModel, nil
+}
+
 // UpdateTrip reads the trip, applies change, and writes it back only if no
 // one else wrote in between (the version still matches). If someone did, it
 // re-reads and re-applies: change is a function of the trip's state, so

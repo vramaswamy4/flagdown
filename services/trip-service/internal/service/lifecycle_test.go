@@ -71,18 +71,49 @@ func TestDeclineAsksForAnotherMatch(t *testing.T) {
 	}
 }
 
-func TestDuplicateAcceptIsStaleAndAnnouncedOnce(t *testing.T) {
+// A redelivered accept (say the first announcement failed) finds the trip
+// already assigned to this driver. It's announced again rather than ignored.
+func TestRepeatedAcceptIsAnnouncedAgain(t *testing.T) {
 	svc, events, _, id := newLifecycle(t)
 	_ = svc.RecordOffer(ctx, id, "ana")
 
-	_, first := svc.AcceptOffer(ctx, id, ana)
-	_, second := svc.AcceptOffer(ctx, id, ana)
+	if _, err := svc.AcceptOffer(ctx, id, ana); err != nil {
+		t.Fatal(err)
+	}
+	trip, err := svc.AcceptOffer(ctx, id, ana)
+	if err != nil {
+		t.Fatalf("repeated accept: %v", err)
+	}
+	if trip.Driver.GetId() != "ana" || len(events.assigned) != 2 {
+		t.Errorf("trip %+v, %d announcements; want ana and 2", trip, len(events.assigned))
+	}
 
-	if first != nil || !errors.Is(second, domain.ErrStaleTransition) {
-		t.Fatalf("first %v, second %v; want nil then ErrStaleTransition", first, second)
+	// A different driver's accept is still stale.
+	if _, err := svc.AcceptOffer(ctx, id, ben); !errors.Is(err, domain.ErrStaleTransition) {
+		t.Errorf("accept from ben: got %v, want ErrStaleTransition", err)
+	}
+	if len(events.assigned) != 2 {
+		t.Errorf("ben's accept was announced")
+	}
+}
+
+// The case that idempotency exists for: the trip is saved as assigned, the
+// announcement fails, the message is retried, and the rider is told.
+func TestAcceptRecoversFromAFailedAnnouncement(t *testing.T) {
+	svc, events, _, id := newLifecycle(t)
+	_ = svc.RecordOffer(ctx, id, "ana")
+
+	events.err = errors.New("broker unavailable")
+	if _, err := svc.AcceptOffer(ctx, id, ana); err == nil {
+		t.Fatal("want the publish error, so the message is retried")
+	}
+
+	events.err = nil
+	if _, err := svc.AcceptOffer(ctx, id, ana); err != nil {
+		t.Fatalf("retry: %v", err)
 	}
 	if len(events.assigned) != 1 {
-		t.Errorf("driver_assigned published %d times, want once", len(events.assigned))
+		t.Errorf("rider told %d times after the retry, want 1", len(events.assigned))
 	}
 }
 

@@ -52,6 +52,17 @@ func (r *inmemRepository) CreateTrip(ctx context.Context, trip *domain.TripModel
 	return cloneTrip(trip), nil
 }
 
+func (r *inmemRepository) GetTrip(ctx context.Context, id string) (*domain.TripModel, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	t, ok := r.trips[id]
+	if !ok {
+		return nil, domain.ErrTripNotFound
+	}
+	return cloneTrip(t), nil
+}
+
 func (r *inmemRepository) UpdateTrip(ctx context.Context, id string, change func(*domain.TripModel) error) (*domain.TripModel, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

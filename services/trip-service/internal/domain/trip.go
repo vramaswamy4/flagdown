@@ -113,6 +113,7 @@ type TripRepository interface {
 	SaveRideFare(ctx context.Context, f *RideFareModel) error
 	GetRideFareByID(ctx context.Context, id string) (*RideFareModel, error)
 
+	GetTrip(ctx context.Context, id string) (*TripModel, error)
 	// UpdateTrip applies change to the stored trip atomically and returns the
 	// result. If change returns an error, nothing is stored. This is the only
 	// way a trip changes, so two messages about one trip can't both read the

@@ -22,8 +22,11 @@ func (f *fakePublisher) TripCreated(ctx context.Context, trip *domain.TripModel)
 }
 
 func (f *fakePublisher) DriverAssigned(ctx context.Context, trip *domain.TripModel) error {
+	if f.err != nil {
+		return f.err
+	}
 	f.assigned = append(f.assigned, trip)
-	return f.err
+	return nil
 }
 
 func (f *fakePublisher) DriverNotInterested(ctx context.Context, trip *domain.TripModel) error {

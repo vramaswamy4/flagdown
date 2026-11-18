@@ -21,10 +21,22 @@ func (s *service) RecordOffer(ctx context.Context, tripID, driverID string) erro
 
 // AcceptOffer assigns the driver if the trip is still offered to them, and
 // tells the rider.
+//
+// Saving and announcing aren't atomic: if the announcement fails, the message
+// is retried and finds the trip already assigned. So an accept for a trip
+// already assigned to this same driver counts as done and is announced again.
+// The rider hearing it twice is harmless; never hearing it is not.
 func (s *service) AcceptOffer(ctx context.Context, tripID string, driver *pb.TripDriver) (*domain.TripModel, error) {
 	trip, err := s.repo.UpdateTrip(ctx, tripID, func(t *domain.TripModel) error {
 		return t.Accept(driver)
 	})
+	if errors.Is(err, domain.ErrStaleTransition) {
+		current, getErr := s.repo.GetTrip(ctx, tripID)
+		if getErr != nil || current.Status != domain.StatusDriverAssigned || current.Driver.GetId() != driver.GetId() {
+			return nil, err
+		}
+		trip, err = current, nil
+	}
 	if err != nil {
 		return nil, err
 	}
