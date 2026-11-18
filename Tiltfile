@@ -20,6 +20,13 @@ k8s_resource('rabbitmq', port_forwards=['5672', '15672'], labels="infrastructure
 k8s_yaml('./infra/development/k8s/mongodb-deployment.yaml')
 k8s_resource('mongodb', port_forwards=['27017'], labels="infrastructure")
 
+### Driver-location pipeline ###
+
+k8s_yaml('./infra/development/k8s/kafka-deployment.yaml')
+k8s_resource('kafka', port_forwards=['29092'], labels="infrastructure")
+k8s_yaml('./infra/development/k8s/redis-deployment.yaml')
+k8s_resource('redis', port_forwards=['6379'], labels="infrastructure")
+
 ### End of K8s Config ###
 ### API Gateway ###
 

@@ -7,3 +7,5 @@ data:
   HTTP_ADDR: ":8081"
   RABBITMQ_URI: "amqp://flagdown:flagdown@rabbitmq:5672/"
   MONGODB_URI: "mongodb://mongodb:27017"
+  KAFKA_BROKERS: "kafka:9092"
+  REDIS_ADDR: "redis:6379"
