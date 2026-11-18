@@ -140,3 +140,38 @@ func TestConcurrentUse(t *testing.T) {
 		t.Errorf("got %d drivers online, want 25", len(got))
 	}
 }
+
+func TestClaimIsExclusive(t *testing.T) {
+	m := NewMemory()
+	online(t, m, "d1", "sedan", &market)
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	wins := 0
+	for i := 0; i < 50; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if ok, _ := m.Claim(ctx, "d1"); ok {
+				mu.Lock()
+				wins++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if wins != 1 {
+		t.Fatalf("%d goroutines claimed the same driver, want 1", wins)
+	}
+
+	if got, _ := m.Nearest(ctx, "sedan", riderLoc, 5000, 10); len(got) != 0 {
+		t.Errorf("claimed driver still offered: %v", ids(got))
+	}
+	_ = m.Release(ctx, "d1")
+	if got, _ := m.Nearest(ctx, "sedan", riderLoc, 5000, 10); len(got) != 1 {
+		t.Errorf("released driver not available again")
+	}
+	if ok, _ := m.Claim(ctx, "ghost"); ok {
+		t.Error("claimed a driver who isn't online")
+	}
+}

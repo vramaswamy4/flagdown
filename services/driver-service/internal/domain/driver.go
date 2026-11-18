@@ -34,10 +34,17 @@ type DriverIndex interface {
 	// Unregister removes a driver. Removing one who isn't there is not an error.
 	Unregister(ctx context.Context, driverID string) error
 	UpdateLocation(ctx context.Context, driverID string, loc Location) (*Driver, error)
-	// Nearest returns drivers of the package within radiusMeters of from,
-	// closest first, at most limit of them. Drivers who haven't reported a
-	// location yet are skipped.
+	// Nearest returns available drivers of the package within radiusMeters of
+	// from, closest first, at most limit of them. Drivers who haven't reported
+	// a location yet, or are claimed, are skipped.
 	Nearest(ctx context.Context, packageSlug string, from Location, radiusMeters float64, limit int) ([]*Driver, error)
+	// Claim takes an available driver for one trip offer. It reports false if
+	// the driver is gone or already claimed. It's atomic, so when two trips race
+	// for the same nearest driver, exactly one gets them.
+	Claim(ctx context.Context, driverID string) (bool, error)
+	// Release makes a claimed driver available again, after they decline or
+	// let an offer time out.
+	Release(ctx context.Context, driverID string) error
 }
 
 var (

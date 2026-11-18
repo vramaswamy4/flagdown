@@ -22,6 +22,8 @@ import (
 var (
 	grpcAddr    = env.GetString("GRPC_ADDR", ":9092")
 	rabbitmqURI = env.GetString("RABBITMQ_URI", "amqp://flagdown:flagdown@localhost:5672/")
+	// How far from the pickup a driver can be and still be offered the trip.
+	matchRadiusMeters = float64(env.GetInt("MATCH_RADIUS_METERS", 10000))
 )
 
 func main() {
@@ -56,7 +58,7 @@ func main() {
 	svc := service.New(index.NewMemory())
 
 	go func() {
-		err := events.NewTripConsumer(broker).Run(ctx)
+		err := events.NewTripConsumer(broker, svc, matchRadiusMeters).Run(ctx)
 		if err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("trip consumer stopped: %v", err)
 			failed.Store(true)

@@ -15,17 +15,20 @@ import (
 type Memory struct {
 	mu      sync.RWMutex
 	drivers map[string]*domain.Driver
+	claimed map[string]bool
 }
 
 func NewMemory() *Memory {
-	return &Memory{drivers: make(map[string]*domain.Driver)}
+	return &Memory{drivers: make(map[string]*domain.Driver), claimed: make(map[string]bool)}
 }
 
+// Register adds or replaces a driver. A reconnecting driver starts available.
 func (m *Memory) Register(ctx context.Context, d *domain.Driver) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	m.drivers[d.ID] = clone(d)
+	delete(m.claimed, d.ID)
 	return nil
 }
 
@@ -34,6 +37,26 @@ func (m *Memory) Unregister(ctx context.Context, driverID string) error {
 	defer m.mu.Unlock()
 
 	delete(m.drivers, driverID)
+	delete(m.claimed, driverID)
+	return nil
+}
+
+func (m *Memory) Claim(ctx context.Context, driverID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if _, online := m.drivers[driverID]; !online || m.claimed[driverID] {
+		return false, nil
+	}
+	m.claimed[driverID] = true
+	return true, nil
+}
+
+func (m *Memory) Release(ctx context.Context, driverID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	delete(m.claimed, driverID)
 	return nil
 }
 
@@ -59,7 +82,7 @@ func (m *Memory) Nearest(ctx context.Context, packageSlug string, from domain.Lo
 	}
 	var found []candidate
 	for _, d := range m.drivers {
-		if d.PackageSlug != packageSlug || d.Location == nil {
+		if d.PackageSlug != packageSlug || d.Location == nil || m.claimed[d.ID] {
 			continue
 		}
 		if dist := domain.DistanceMeters(from, *d.Location); dist <= radiusMeters {

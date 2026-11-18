@@ -6,6 +6,7 @@ import (
 	"flagdown/shared/util"
 	"fmt"
 	"hash/fnv"
+	"slices"
 )
 
 type Service struct {
@@ -52,6 +53,38 @@ func (s *Service) UpdateLocation(ctx context.Context, driverID string, loc domai
 	}
 	return s.index.UpdateLocation(ctx, driverID, loc)
 }
+
+// Match finds the nearest available driver of the package, skipping any in
+// exclude, and claims them for this offer. It returns nil when there's nobody.
+// Claiming can fail when another trip took the driver between Nearest and
+// Claim, so it moves on to the next one.
+func (s *Service) Match(ctx context.Context, packageSlug string, pickup domain.Location, radiusMeters float64, exclude []string) (*domain.Driver, error) {
+	candidates, err := s.index.Nearest(ctx, packageSlug, pickup, radiusMeters, matchCandidates)
+	if err != nil {
+		return nil, fmt.Errorf("find nearest drivers: %w", err)
+	}
+	for _, d := range candidates {
+		if slices.Contains(exclude, d.ID) {
+			continue
+		}
+		ok, err := s.index.Claim(ctx, d.ID)
+		if err != nil {
+			return nil, fmt.Errorf("claim driver %s: %w", d.ID, err)
+		}
+		if ok {
+			return d, nil
+		}
+	}
+	return nil, nil
+}
+
+// Release makes a driver available again after they turned an offer down.
+func (s *Service) Release(ctx context.Context, driverID string) error {
+	return s.index.Release(ctx, driverID)
+}
+
+// matchCandidates is how many of the nearest drivers one match considers.
+const matchCandidates = 20
 
 // The web app and the simulator connect with random IDs, so the name, avatar
 // and plate are derived from the ID: stable across reconnects, and varied
