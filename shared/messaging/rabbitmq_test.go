@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flagdown/shared/contracts"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -105,13 +106,16 @@ func TestPublishAndConsume(t *testing.T) {
 	}
 }
 
-// A handler that fails must not get the same message again and again; the
-// consumer has to keep going with the next one.
-func TestFailedMessageIsNotRedeliveredForever(t *testing.T) {
+// A message whose handler keeps failing is retried a few times, then moved to
+// the dead-letter queue: never dropped, and never retried forever.
+func TestFailingMessageIsDeadLettered(t *testing.T) {
 	b := connectForTest(t)
-	queue := privateQueue(t, b, contracts.TripEventCreated)
+	queue, deadLetters := deadLetteredQueue(t, b, contracts.TripEventCreated)
+
+	var attempts int
 	got := consumeInto(t, b, queue, func(msg Message) error {
 		if msg.OwnerID == "poison" {
+			attempts++
 			return errors.New("always fails")
 		}
 		return nil
@@ -121,12 +125,107 @@ func TestFailedMessageIsNotRedeliveredForever(t *testing.T) {
 	_ = b.Publish(ctx, contracts.TripEventCreated, contracts.AmqpMessage{OwnerID: "poison", Data: json.RawMessage(`{}`)})
 	_ = b.Publish(ctx, contracts.TripEventCreated, contracts.AmqpMessage{OwnerID: "fine", Data: json.RawMessage(`{}`)})
 
-	if first := next(t, got); first.OwnerID != "poison" {
-		t.Fatalf("first message = %q", first.OwnerID)
+	// Four attempts at the poison message (one plus three retries), then the
+	// next message.
+	for i := 0; i < 4; i++ {
+		if m := next(t, got); m.OwnerID != "poison" {
+			t.Fatalf("attempt %d got %q", i+1, m.OwnerID)
+		}
 	}
-	if second := next(t, got); second.OwnerID != "fine" {
-		t.Errorf("second message = %q, want the next one rather than a redelivery", second.OwnerID)
+	if m := next(t, got); m.OwnerID != "fine" {
+		t.Fatalf("after the retries got %q, want the next message", m.OwnerID)
 	}
+
+	parked := waitForMessage(t, b, deadLetters)
+	var env contracts.AmqpMessage
+	_ = json.Unmarshal(parked.Body, &env)
+	if env.OwnerID != "poison" {
+		t.Errorf("dead-lettered %q, want the poison message", env.OwnerID)
+	}
+}
+
+// A handler that fails briefly (a database failover, say) succeeds on retry,
+// and nothing is dead-lettered.
+func TestTransientFailureIsRetried(t *testing.T) {
+	b := connectForTest(t)
+	queue, deadLetters := deadLetteredQueue(t, b, contracts.TripEventCreated)
+
+	calls := 0
+	got := consumeInto(t, b, queue, func(Message) error {
+		calls++
+		if calls < 3 {
+			return errors.New("database unavailable")
+		}
+		return nil
+	})
+	_ = b.Publish(context.Background(), contracts.TripEventCreated, contracts.AmqpMessage{OwnerID: "rider-1", Data: json.RawMessage(`{}`)})
+
+	for i := 0; i < 3; i++ {
+		next(t, got)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := queueDepth(t, b, deadLetters); n != 0 {
+		t.Errorf("%d messages dead-lettered after a successful retry", n)
+	}
+}
+
+// deadLetteredQueue declares a work queue on the test exchange with its own
+// dead-letter exchange and queue, all removed after the test.
+func deadLetteredQueue(t *testing.T, b *Broker, key string) (queue, deadLetters string) {
+	t.Helper()
+	ch, err := b.conn.Channel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	queue, deadLetters = "flagdown.test.work."+suffix, "flagdown.test.dead."+suffix
+	dlx := "flagdown.test.dlx." + suffix
+
+	if err := declareDeadLetters(ch, dlx, deadLetters); err != nil {
+		t.Fatal(err)
+	}
+	if err := declareWorkQueue(ch, queue, b.exchange, dlx, []string{key}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = ch.QueueDelete(queue, false, false, false)
+		_, _ = ch.QueueDelete(deadLetters, false, false, false)
+		_ = ch.ExchangeDelete(dlx, false, false)
+		ch.Close()
+	})
+	return queue, deadLetters
+}
+
+func queueDepth(t *testing.T, b *Broker, queue string) int {
+	t.Helper()
+	ch, err := b.conn.Channel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ch.Close()
+	q, err := ch.QueueDeclarePassive(queue, true, false, false, false, amqp.Table{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return q.Messages
+}
+
+func waitForMessage(t *testing.T, b *Broker, queue string) amqp.Delivery {
+	t.Helper()
+	ch, err := b.conn.Channel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ch.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if d, ok, err := ch.Get(queue, true); err == nil && ok {
+			return d
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("nothing arrived in %s", queue)
+	return amqp.Delivery{}
 }
 
 func TestMalformedMessageIsSkipped(t *testing.T) {

@@ -161,24 +161,32 @@ func consume(ctx context.Context, ch *amqp.Channel, queue string, h Handler) err
 	}
 }
 
+// handlerRetry covers a dependency blinking (a database failover, a broker
+// hiccup): a few attempts over a few seconds. Anything that fails longer is
+// dead-lettered for a person to look at.
+var handlerRetry = retry.Config{MaxRetries: 3, InitialWait: 250 * time.Millisecond, MaxWait: 2 * time.Second}
+
 func handle(ctx context.Context, queue string, d amqp.Delivery, h Handler) {
 	var msg Message
 	if err := json.Unmarshal(d.Body, &msg.AmqpMessage); err != nil {
-		log.Printf("%s: dropping malformed message: %v", queue, err)
-		_ = d.Nack(false, false) // redelivering it can't fix it
+		log.Printf("%s: malformed message, dead-lettering: %v", queue, err)
+		_ = d.Nack(false, false) // retrying can't fix it
 		return
 	}
 	msg.RoutingKey = d.RoutingKey
 
-	if err := h(ctx, msg); err != nil {
-		// Requeueing a message that always fails would loop forever. Until
-		// there's a dead-letter queue to park it in, it's dropped and logged.
-		log.Printf("%s: handler failed on %s, dropping message: %v", queue, msg.RoutingKey, err)
+	err := retry.WithBackoff(ctx, handlerRetry, func() error { return h(ctx, msg) })
+	switch {
+	case err == nil:
+		if err := d.Ack(false); err != nil {
+			log.Printf("%s: ack failed: %v", queue, err)
+		}
+	case ctx.Err() != nil:
+		// Shutting down mid-retry: put it back for the next consumer rather than
+		// dead-letter a message that may well be fine.
+		_ = d.Nack(false, true)
+	default:
+		log.Printf("%s: %s failed after retries, dead-lettering: %v", queue, msg.RoutingKey, err)
 		_ = d.Nack(false, false)
-		return
-	}
-
-	if err := d.Ack(false); err != nil {
-		log.Printf("%s: ack failed: %v", queue, err)
 	}
 }

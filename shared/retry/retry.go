@@ -51,7 +51,7 @@ func WithBackoff(ctx context.Context, cfg Config, operation func() error) error 
 			return nil
 		}
 
-		log.Printf("Operation failed (attempt %d/%d): %v", attempt+1, cfg.MaxRetries, err)
+		log.Printf("Operation failed (attempt %d of %d): %v", attempt+1, cfg.MaxRetries+1, err)
 	}
 
 	return err
