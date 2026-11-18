@@ -42,6 +42,9 @@ k8s_yaml('./infra/development/k8s/grafana-deployment.yaml')
 k8s_resource('grafana', port_forwards=['3001:3000'], labels="observability",
              objects=['grafana-provisioning:configmap', 'grafana-dashboards:configmap'])
 
+k8s_yaml('./infra/development/k8s/jaeger-deployment.yaml')
+k8s_resource('jaeger', port_forwards=['16686'], labels="observability")
+
 ### End of Observability ###
 
 ### End of K8s Config ###
