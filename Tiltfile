@@ -124,6 +124,34 @@ k8s_resource('driver-service', resource_deps=['driver-service-compile'], labels=
 
 ### End of Driver Service ###
 
+### Location Consumer ###
+
+location_compile_cmd = 'CGO_ENABLED=0 GOOS=linux go build -o build/location-consumer ./services/location-consumer/cmd'
+
+local_resource(
+  'location-consumer-compile',
+  location_compile_cmd,
+  deps=['./services/location-consumer', './shared'], labels="compiles")
+
+docker_build_with_restart(
+  'flagdown/location-consumer',
+  '.',
+  entrypoint=['/app/build/location-consumer'],
+  dockerfile='./infra/development/docker/location-consumer.Dockerfile',
+  only=[
+    './build/location-consumer',
+    './shared',
+  ],
+  live_update=[
+    sync('./build', '/app/build'),
+    sync('./shared', '/app/shared'),
+  ],
+)
+
+k8s_yaml('./infra/development/k8s/location-consumer-deployment.yaml')
+k8s_resource('location-consumer', resource_deps=['location-consumer-compile'], labels="services")
+
+### End of Location Consumer ###
 ### Web Frontend ###
 
 docker_build(

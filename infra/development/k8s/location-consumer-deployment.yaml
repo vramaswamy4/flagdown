@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: location-consumer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: location-consumer
+  template:
+    metadata:
+      labels:
+        app: location-consumer
+    spec:
+      containers:
+        - name: location-consumer
+          image: flagdown/location-consumer
+          envFrom:
+            - configMapRef:
+                name: app-config
+          env:
+            - name: HTTP_ADDR # the shared config's HTTP_ADDR is the gateway's
+              value: ":8090"
+          ports:
+            - containerPort: 8090
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8090
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8090
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "32Mi"
+              cpu: "50m"
+            limits:
+              memory: "128Mi"
+              cpu: "250m"
