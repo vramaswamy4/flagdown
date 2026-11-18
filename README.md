@@ -148,7 +148,7 @@ The rider and driver screens use Leaflet, which is plenty for one route and a ha
 
 - **Metrics:** every service exposes `/metrics`. Beyond the Go runtime defaults I record request rate, error rate and duration per gRPC method and HTTP route, messages published/consumed/dead-lettered per routing key, match latency (trip created → driver offered) as a histogram, and Kafka consumer lag for the location consumer.
 - **Dashboard:** one Grafana dashboard, provisioned from a JSON file in the repo so it comes up with the cluster: traffic and errors per service, match latency percentiles, consumer lag, queue depth.
-- **Tracing:** OpenTelemetry spans exported to Jaeger. Trace context travels through gRPC metadata *and* through RabbitMQ message headers, so one trace follows a ride from the rider's HTTP request through the async hops to the payment event. Without the header propagation, every trace would stop at the first queue.
+- **Tracing:** OpenTelemetry spans exported to Jaeger. Trace context travels through gRPC metadata *and* through RabbitMQ message headers, so one trace follows a ride from the rider's HTTP request through the async hops to the payment event. Without the header propagation, every trace would stop at the first queue. The driver's answer is the one hop with no headers at all: it comes back over a WebSocket. The gateway that delivered the offer is the one holding that driver's socket, so it keeps the offer's trace context and continues it when the answer arrives.
 
 ## Chaos test
 
@@ -199,7 +199,7 @@ minikube start --driver=docker --container-runtime=docker
 tilt up
 ```
 
-Tilt compiles each service, builds its image, applies the manifests in [`infra/development/k8s`](infra/development/k8s/), and port-forwards the web UI to [localhost:3000](http://localhost:3000) and the gateway to `localhost:8081`. Editing a Go file recompiles that service and syncs the new binary into its running pod.
+Tilt compiles each service, builds its image, applies the manifests in [`infra/development/k8s`](infra/development/k8s/), and port-forwards the web UI to [localhost:3000](http://localhost:3000) and the gateway to `localhost:8081`. Grafana is on [localhost:3001](http://localhost:3001), Jaeger on [localhost:16686](http://localhost:16686) and Prometheus on [localhost:9090](http://localhost:9090). Editing a Go file recompiles that service and syncs the new binary into its running pod.
 
 Payments need Stripe test keys in a `secrets.yaml` (see the commented line at the top of the [Tiltfile](Tiltfile)); everything else runs without credentials.
 
