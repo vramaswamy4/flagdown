@@ -12,6 +12,7 @@ import (
 	"flagdown/shared/messaging"
 	"flagdown/shared/metrics"
 	"flagdown/shared/retry"
+	"flagdown/shared/tracing"
 	"fmt"
 	"log"
 	"net"
@@ -51,6 +52,12 @@ func main() {
 		<-sigCh
 		cancel()
 	}()
+
+	shutdownTracing, err := tracing.Init(ctx, "trip-service")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer flushTraces(shutdownTracing)
 
 	broker, err := messaging.Connect(ctx, rabbitmqURI)
 	if err != nil {
@@ -108,7 +115,7 @@ func main() {
 	}
 
 	metrics.Serve(metricsAddr)
-	server := grpcserver.NewServer(grpcserver.UnaryInterceptor(metrics.UnaryServerInterceptor()))
+	server := grpcserver.NewServer(grpcserver.UnaryInterceptor(metrics.UnaryServerInterceptor()), tracing.GRPCServer())
 	healthServer := health.NewServer()
 	healthpb.RegisterHealthServer(server, healthServer)
 	grpc.NewGRPCHandler(server, svc)
@@ -160,4 +167,14 @@ func openRepository(ctx context.Context) (domain.TripRepository, func(), error) 
 	}
 	log.Printf("Connected to MongoDB, database %s", mongoDatabase)
 	return repo, func() { _ = client.Disconnect(context.Background()) }, nil
+}
+
+// flushTraces sends the spans still buffered, giving up after a few seconds
+// so a missing collector can't hold up shutdown.
+func flushTraces(shutdown func(context.Context) error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := shutdown(ctx); err != nil {
+		log.Printf("flush traces: %v", err)
+	}
 }

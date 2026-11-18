@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -63,12 +64,13 @@ type fakeBroker struct {
 }
 
 type published struct {
-	key string
-	msg contracts.AmqpMessage
+	key   string
+	msg   contracts.AmqpMessage
+	trace trace.TraceID // the trace the publish was made in
 }
 
 func (f *fakeBroker) Publish(ctx context.Context, key string, msg contracts.AmqpMessage) error {
-	f.published <- published{key, msg}
+	f.published <- published{key, msg, trace.SpanContextFromContext(ctx).TraceID()}
 	return nil
 }
 

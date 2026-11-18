@@ -2,6 +2,7 @@ package main
 
 import (
 	"flagdown/shared/metrics"
+	"flagdown/shared/tracing"
 	"net/http"
 )
 
@@ -16,7 +17,7 @@ func routes(trips *tripHandlers, sockets *wsHandlers) http.Handler {
 		w.WriteHeader(http.StatusOK)
 	})
 	mux.Handle("GET /metrics", metrics.Handler())
-	return withCORS(metrics.HTTP(mux))
+	return withCORS(tracing.HTTP(metrics.HTTP(mux)))
 }
 
 // withCORS lets the web app, served from another origin, call the gateway. It

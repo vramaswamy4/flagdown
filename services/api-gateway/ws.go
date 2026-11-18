@@ -9,7 +9,11 @@ import (
 	"net/http"
 	"time"
 
+	"flagdown/shared/tracing"
+
 	"github.com/gorilla/websocket"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/status"
 )
 
@@ -146,7 +150,7 @@ func (h *wsHandlers) drivers(w http.ResponseWriter, r *http.Request) {
 		case contracts.DriverCmdLocation:
 			h.publishPosition(r.Context(), driverID, packageSlug, msg.Data)
 		case contracts.DriverCmdTripAccept, contracts.DriverCmdTripDecline:
-			h.answerOffer(r.Context(), driverID, msg.Type, msg.Data)
+			h.answerOffer(r.Context(), cl, driverID, msg.Type, msg.Data)
 		default:
 			log.Printf("driver %s: ignoring message type %q", driverID, msg.Type)
 		}
@@ -190,7 +194,7 @@ func (h *wsHandlers) publishPosition(ctx context.Context, driverID, packageSlug 
 // answerOffer publishes the driver's accept or decline for the trip service.
 // The driver in the message has to be the one on this socket: otherwise any
 // driver could accept trips on another's behalf.
-func (h *wsHandlers) answerOffer(ctx context.Context, driverID, routingKey string, raw json.RawMessage) {
+func (h *wsHandlers) answerOffer(ctx context.Context, cl *client, driverID, routingKey string, raw json.RawMessage) {
 	var data contracts.DriverTripResponseData
 	if err := json.Unmarshal(raw, &data); err != nil || data.TripID == "" {
 		log.Printf("driver %s: malformed %s", driverID, routingKey)
@@ -200,6 +204,15 @@ func (h *wsHandlers) answerOffer(ctx context.Context, driverID, routingKey strin
 		log.Printf("driver %s: %s names driver %q; ignored", driverID, routingKey, data.Driver.GetId())
 		return
 	}
+
+	// Continue the trace the offer came on: the answer is the next step of the
+	// same ride, however long the driver took to give it.
+	if sc := cl.takeOffer(data.TripID); sc.IsValid() {
+		ctx = trace.ContextWithRemoteSpanContext(ctx, sc)
+	}
+	ctx, span := tracing.Start(ctx, "driver answered "+routingKey, trace.WithSpanKind(trace.SpanKindServer),
+		trace.WithAttributes(attribute.String("flagdown.trip_id", data.TripID), attribute.String("flagdown.driver_id", driverID)))
+	defer span.End()
 
 	ctx, cancel := context.WithTimeout(ctx, rpcTimeout)
 	defer cancel()

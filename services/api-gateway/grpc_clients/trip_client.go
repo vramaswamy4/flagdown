@@ -2,6 +2,7 @@ package grpc_clients
 
 import (
 	pb "flagdown/shared/proto/trip"
+	"flagdown/shared/tracing"
 	"os"
 
 	"google.golang.org/grpc"
@@ -19,7 +20,7 @@ func NewTripServiceClient() (*tripServiceClient, error) {
 		tripServiceURL = "trip-service:9093"
 	}
 
-	conn, err := grpc.NewClient(tripServiceURL, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient(tripServiceURL, grpc.WithTransportCredentials(insecure.NewCredentials()), tracing.GRPCClient())
 	if err != nil {
 		return nil, err
 	}

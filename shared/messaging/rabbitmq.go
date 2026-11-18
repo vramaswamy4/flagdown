@@ -9,11 +9,15 @@ import (
 	"flagdown/shared/contracts"
 	"flagdown/shared/metrics"
 	"flagdown/shared/retry"
+	"flagdown/shared/tracing"
 	"fmt"
 	"log"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // connectRetry covers a broker that is still starting: about three minutes.
@@ -78,16 +82,29 @@ func (b *Broker) Publish(ctx context.Context, routingKey string, msg contracts.A
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", routingKey, err)
 	}
+
+	ctx, span := tracing.Start(ctx, "publish "+routingKey, trace.WithSpanKind(trace.SpanKindProducer),
+		trace.WithAttributes(attribute.String("messaging.system", "rabbitmq"),
+			attribute.String("messaging.destination.name", b.exchange),
+			attribute.String("messaging.rabbitmq.destination.routing_key", routingKey)))
+	defer span.End()
+
+	// AMQP's own timestamp property has one-second resolution, too coarse for
+	// latencies measured in milliseconds.
+	headers := amqp.Table{publishedAtHeader: time.Now().UnixMicro()}
+	// The trace context rides in the headers, so the consumer's span joins this
+	// trace instead of starting its own.
+	tracing.Inject(ctx, headers)
+
 	err = b.ch.PublishWithContext(ctx, b.exchange, routingKey, false, false, amqp.Publishing{
 		ContentType:  "application/json",
 		DeliveryMode: amqp.Persistent,
-		// AMQP's own timestamp property has one-second resolution, too coarse
-		// for latencies measured in milliseconds.
-		Headers: amqp.Table{publishedAtHeader: time.Now().UnixMicro()},
-		Body:    body,
+		Headers:      headers,
+		Body:         body,
 	})
 	if err != nil {
 		metrics.MessagesPublished.WithLabelValues(routingKey, "error").Inc()
+		span.SetStatus(codes.Error, err.Error())
 		return fmt.Errorf("publish %s: %w", routingKey, err)
 	}
 	metrics.MessagesPublished.WithLabelValues(routingKey, "ok").Inc()
@@ -191,7 +208,22 @@ func handle(ctx context.Context, queue string, d amqp.Delivery, h Handler) {
 		msg.PublishedAt = time.UnixMicro(us)
 	}
 
-	err := retry.WithBackoff(ctx, handlerRetry, func() error { return h(ctx, msg) })
+	// The shutdown checks below use the consumer's ctx; only the handler gets
+	// the one carrying the trace.
+	spanCtx, span := tracing.Start(tracing.Extract(ctx, d.Headers), "process "+msg.RoutingKey,
+		trace.WithSpanKind(trace.SpanKindConsumer),
+		trace.WithAttributes(attribute.String("messaging.system", "rabbitmq"),
+			attribute.String("messaging.rabbitmq.destination.routing_key", msg.RoutingKey),
+			attribute.String("messaging.destination.name", queue),
+			attribute.String("flagdown.owner_id", msg.OwnerID)))
+	defer span.End()
+
+	attempts := 0
+	err := retry.WithBackoff(ctx, handlerRetry, func() error {
+		attempts++
+		return h(spanCtx, msg)
+	})
+	span.SetAttributes(attribute.Int("flagdown.attempts", attempts))
 	outcome := "acked"
 	switch {
 	case err == nil:
@@ -208,6 +240,10 @@ func handle(ctx context.Context, queue string, d amqp.Delivery, h Handler) {
 		_ = d.Nack(false, false)
 		outcome = "dead_lettered"
 	}
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+	}
+	span.SetAttributes(attribute.String("flagdown.outcome", outcome))
 	metrics.MessagesConsumed.WithLabelValues(msg.RoutingKey, outcome).Inc()
 	metrics.MessageHandling.WithLabelValues(msg.RoutingKey).Observe(time.Since(start).Seconds())
 }

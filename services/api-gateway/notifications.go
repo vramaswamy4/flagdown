@@ -6,6 +6,9 @@ import (
 	"flagdown/shared/contracts"
 	"flagdown/shared/messaging"
 	"log"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // notificationKeys are the broker messages the gateway forwards to sockets.
@@ -28,9 +31,28 @@ func notify(conns *connections) messaging.Handler {
 			log.Printf("%s for %s: %v", msg.RoutingKey, msg.OwnerID, err)
 			return nil // a malformed message won't improve on redelivery
 		}
-		conns.send(msg.OwnerID, contracts.WSMessage{Type: msg.RoutingKey, Data: data})
+		out := contracts.WSMessage{Type: msg.RoutingKey, Data: data}
+		var delivered bool
+		if msg.RoutingKey == contracts.DriverCmdTripRequest {
+			delivered = conns.sendOffer(msg.OwnerID, offeredTripID(msg), trace.SpanContextFromContext(ctx), out)
+		} else {
+			delivered = conns.send(msg.OwnerID, out)
+		}
+		// Every replica processes every notification; this says which one had
+		// the socket.
+		trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("flagdown.delivered", delivered))
 		return nil
 	}
+}
+
+func offeredTripID(msg messaging.Message) string {
+	var offer struct {
+		Trip struct {
+			ID string `json:"id"`
+		} `json:"trip"`
+	}
+	_ = json.Unmarshal(msg.Data, &offer)
+	return offer.Trip.ID
 }
 
 // socketPayload picks what the web app expects for each message type. Trip

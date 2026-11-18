@@ -6,6 +6,7 @@ import (
 	tripTypes "flagdown/services/trip-service/pkg/types"
 	"flagdown/shared/env"
 	"flagdown/shared/proto/trip"
+	"flagdown/shared/tracing"
 	"fmt"
 	"math"
 	"net/http"
@@ -29,7 +30,7 @@ func NewService(repo domain.TripRepository, events domain.EventPublisher) *servi
 		osrm: osrmClient{
 			baseURL: env.GetString("OSRM_URL", defaultOSRMURL),
 			timeout: defaultOSRMTimeout,
-			http:    &http.Client{},
+			http:    &http.Client{Transport: tracing.Transport(nil)},
 		},
 	}
 }

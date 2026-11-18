@@ -15,6 +15,7 @@ import (
 	"flagdown/shared/env"
 	"flagdown/shared/messaging"
 	"flagdown/shared/stream"
+	"flagdown/shared/tracing"
 
 	"github.com/twmb/franz-go/pkg/kgo"
 )
@@ -30,6 +31,16 @@ func main() {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	shutdownTracing, err := tracing.Init(ctx, "api-gateway")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = shutdownTracing(flushCtx)
+	}()
 
 	// grpc.NewClient doesn't dial; it connects on the first call and reconnects
 	// on its own, so the gateway can start before the services it calls.

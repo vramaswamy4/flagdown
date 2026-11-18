@@ -11,6 +11,10 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // These tests need a real broker. CI runs one as a service container; locally,
@@ -385,4 +389,43 @@ func privateQueueShared(t *testing.T, b *Broker, key string) string {
 		}
 	})
 	return name
+}
+
+// The consumer's handler runs inside the publisher's trace: the context
+// crossed the broker in the message headers.
+func TestTraceCrossesTheBroker(t *testing.T) {
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	otel.SetTracerProvider(sdktrace.NewTracerProvider())
+	b := connectForTest(t)
+	queue := privateQueue(t, b, contracts.TripEventCreated)
+
+	traces := make(chan trace.TraceID, 1)
+	ch, err := b.conn.Channel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ch.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() {
+		_ = consume(ctx, ch, queue, func(ctx context.Context, _ Message) error {
+			traces <- trace.SpanContextFromContext(ctx).TraceID()
+			return nil
+		})
+	}()
+
+	pubCtx, span := otel.Tracer("test").Start(context.Background(), "request")
+	if err := b.Publish(pubCtx, contracts.TripEventCreated, contracts.AmqpMessage{OwnerID: "rider-1", Data: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	span.End()
+
+	select {
+	case got := <-traces:
+		if got != span.SpanContext().TraceID() {
+			t.Errorf("handler ran in trace %s, want the publisher's %s", got, span.SpanContext().TraceID())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("message never consumed")
+	}
 }

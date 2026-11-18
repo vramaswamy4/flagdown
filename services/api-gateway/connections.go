@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const writeTimeout = 5 * time.Second
@@ -20,6 +21,11 @@ type connections struct {
 type client struct {
 	conn    *websocket.Conn
 	writeMu sync.Mutex
+
+	// The trace each open offer to this driver arrived on, by trip ID, so the
+	// driver's answer continues the ride's trace rather than starting one.
+	offersMu sync.Mutex
+	offers   map[string]trace.SpanContext
 }
 
 func newConnections() *connections {
@@ -54,6 +60,34 @@ func (c *connections) send(userID string, msg any) bool {
 		return false
 	}
 	return cl.write(msg) == nil
+}
+
+// sendOffer delivers an offer to the driver's socket and remembers the trace
+// it arrived on. It reports false if the driver isn't connected here.
+func (c *connections) sendOffer(driverID, tripID string, sc trace.SpanContext, msg any) bool {
+	c.mu.RLock()
+	cl, ok := c.users[driverID]
+	c.mu.RUnlock()
+	if !ok {
+		return false
+	}
+	cl.offersMu.Lock()
+	if cl.offers == nil {
+		cl.offers = make(map[string]trace.SpanContext)
+	}
+	cl.offers[tripID] = sc
+	cl.offersMu.Unlock()
+	return cl.write(msg) == nil
+}
+
+// takeOffer returns the trace an offer for tripID arrived on, and forgets it.
+// It's invalid if there was none, such as after the driver reconnected.
+func (cl *client) takeOffer(tripID string) trace.SpanContext {
+	cl.offersMu.Lock()
+	defer cl.offersMu.Unlock()
+	sc := cl.offers[tripID]
+	delete(cl.offers, tripID)
+	return sc
 }
 
 // write sends msg with a deadline, so one stalled browser can't hold up the
