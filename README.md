@@ -117,10 +117,10 @@ driver app ──WebSocket──▶ gateway ──produce──▶ Kafka topic: 
                         ┌──────────────────────────┼────────────────────────┐
                         ▼                          ▼                        ▼
                location-consumer           gateway fan-out            replay reader
-               (consumer group)         (map clients, live)     (seek by timestamp)
-                        │
+               (consumer group)       (every replica reads    (seek by timestamp)
+                        │                all partitions)
                         ▼
-              Redis: GEOADD drivers:available
+              Redis: GEOADD drivers:geo:<package>
                         ▲
                         │ GEOSEARCH … BYRADIUS … ASC COUNT n
                   driver-service
@@ -129,7 +129,8 @@ driver app ──WebSocket──▶ gateway ──produce──▶ Kafka topic: 
 - **Keyed by driver ID**, so all of one driver's positions land on one partition and stay in order. Ordering across drivers doesn't matter.
 - **The consumer is idempotent.** `GEOADD` overwrites a driver's previous position, so at-least-once delivery and replays after a crash are harmless. That let me skip exactly-once machinery entirely.
 - **Stale drivers expire.** Redis geo sets have no per-member TTL, so the consumer also writes each driver's last-seen time to a sorted set, and a sweeper removes drivers who have stopped reporting from both. Without this, a driver who closed the app would stay matchable forever.
-- **Matching is one Redis call**: nearest available drivers within a radius, sorted by distance, filtered by ride package. Any replica of the driver service can answer it, because the state is no longer inside the process.
+- **Matching is one Redis call**: nearest drivers within a radius, sorted by distance, from the geo set of the trip's ride package (one set per package, because `GEOSEARCH` can't filter members by attribute). A driver with an offer out is claimed in the same Redis with an atomic script, so two driver-service replicas matching at once never offer one driver two trips. Any replica can match, because the state is no longer inside the process.
+- **The gateway reads the stream too**, to show riders the cars around them. Each gateway replica reads every partition directly rather than joining a consumer group: a rider on any replica can have drivers on any partition, and a group would split them up.
 - **A driver simulator** drives the whole thing in development: it replays a fleet of drivers along real OSRM routes, so the map and the matcher have realistic movement without anyone holding a phone.
 
 ## Live map
@@ -203,6 +204,8 @@ Tilt compiles each service, builds its image, applies the manifests in [`infra/d
 Payments need Stripe test keys in a `secrets.yaml` (see the commented line at the top of the [Tiltfile](Tiltfile)); everything else runs without credentials.
 
 ```bash
+make simulate         # 30 simulated drivers around San Francisco; ARGS="-drivers 50" for more
+make chaos            # the recovery test described under Chaos test
 make generate-proto   # after editing anything in proto/
 ```
 
@@ -221,6 +224,7 @@ shared/                 generated proto code, contracts (routing keys, WS and HT
 infra/
   development/          Dockerfiles + manifests used by Tilt
   production/           multi-stage Dockerfiles + manifests for a real cluster
+tools/                  chaos test and driver simulator
 web/                    Next.js app: rider UI, driver UI, /ops map
 docs/                   architecture diagrams
 tools/                  service scaffolding
