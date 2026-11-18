@@ -14,3 +14,9 @@ generate-proto:
 .PHONY: chaos
 chaos:
 	go run ./tools/chaos
+
+# Drive a fleet of simulated drivers through the gateway. Needs `tilt up`.
+# Pass flags with ARGS, e.g. make simulate ARGS="-drivers 50 -accept 1".
+.PHONY: simulate
+simulate:
+	go run ./tools/simulator $(ARGS)
