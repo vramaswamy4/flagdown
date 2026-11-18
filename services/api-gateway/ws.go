@@ -33,6 +33,7 @@ type wsHandlers struct {
 	driverService pb.DriverServiceClient
 	conns         *connections
 	broker        Publisher
+	positions     PositionPublisher
 }
 
 // riders holds a rider's socket open so trip updates can be pushed to it.
@@ -126,7 +127,7 @@ func (h *wsHandlers) drivers(w http.ResponseWriter, r *http.Request) {
 
 		switch msg.Type {
 		case contracts.DriverCmdLocation:
-			h.updateLocation(r.Context(), driverID, msg.Data)
+			h.publishPosition(r.Context(), driverID, packageSlug, msg.Data)
 		case contracts.DriverCmdTripAccept, contracts.DriverCmdTripDecline:
 			h.answerOffer(r.Context(), driverID, msg.Type, msg.Data)
 		default:
@@ -135,8 +136,8 @@ func (h *wsHandlers) drivers(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// The web app sends {"location": {...}, "geohash": "..."}. The geohash is
-// recomputed by the driver service rather than trusted.
+// The web app sends {"location": {...}, "geohash": "..."}. The geohash isn't
+// trusted; the package comes from this socket's registration, not the message.
 type driverLocationData struct {
 	Location *struct {
 		Latitude  float64 `json:"latitude"`
@@ -144,22 +145,20 @@ type driverLocationData struct {
 	} `json:"location"`
 }
 
-func (h *wsHandlers) updateLocation(ctx context.Context, driverID string, raw json.RawMessage) {
+func (h *wsHandlers) publishPosition(ctx context.Context, driverID, packageSlug string, raw json.RawMessage) {
 	var data driverLocationData
 	if err := json.Unmarshal(raw, &data); err != nil || data.Location == nil {
 		log.Printf("driver %s: malformed location message", driverID)
 		return
 	}
-
-	ctx, cancel := context.WithTimeout(ctx, rpcTimeout)
-	defer cancel()
-	_, err := h.driverService.UpdateDriverLocation(ctx, &pb.UpdateDriverLocationRequest{
-		DriverID: driverID,
-		Location: &pb.Location{Latitude: data.Location.Latitude, Longitude: data.Location.Longitude},
-	})
-	if err != nil {
-		log.Printf("driver %s: update location: %v", driverID, err)
+	lat, lon := data.Location.Latitude, data.Location.Longitude
+	if lat < -90 || lat > 90 || lon < -180 || lon > 180 {
+		log.Printf("driver %s: location out of range: %v, %v", driverID, lat, lon)
+		return
 	}
+	h.positions.PublishPosition(ctx, contracts.DriverPosition{
+		DriverID: driverID, PackageSlug: packageSlug, Latitude: lat, Longitude: lon, At: time.Now(),
+	})
 }
 
 // answerOffer publishes the driver's accept or decline for the trip service.

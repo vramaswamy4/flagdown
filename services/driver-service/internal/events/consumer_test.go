@@ -60,7 +60,8 @@ func event(t *testing.T, key string, trip *pb.Trip) messaging.Message {
 // right on top of it, and returns a consumer over them.
 func fleet(t *testing.T) (*TripConsumer, *fakePublisher, *service.Service) {
 	t.Helper()
-	svc := service.New(index.NewMemory())
+	idx := index.NewMemory()
+	svc := service.New(idx)
 	for id, loc := range map[string]domain.Location{
 		"near": {Latitude: 37.2705, Longitude: -121.9070},
 		"far":  {Latitude: 37.2800, Longitude: -121.9100},
@@ -68,12 +69,12 @@ func fleet(t *testing.T) (*TripConsumer, *fakePublisher, *service.Service) {
 		if _, err := svc.Register(ctx, id, "sedan"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := svc.UpdateLocation(ctx, id, loc); err != nil {
+		if _, err := idx.UpdateLocation(ctx, id, loc); err != nil {
 			t.Fatal(err)
 		}
 	}
 	_, _ = svc.Register(ctx, "suv", "suv")
-	_, _ = svc.UpdateLocation(ctx, "suv", domain.Location{Latitude: 37.269994, Longitude: -121.906727})
+	_, _ = idx.UpdateLocation(ctx, "suv", domain.Location{Latitude: 37.269994, Longitude: -121.906727})
 
 	pub := &fakePublisher{}
 	return &TripConsumer{publisher: pub, matcher: svc, radiusMeters: 10000}, pub, svc

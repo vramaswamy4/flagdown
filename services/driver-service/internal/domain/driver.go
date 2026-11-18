@@ -25,15 +25,15 @@ type Driver struct {
 	Location       *Location
 }
 
-// DriverIndex holds the drivers who are online. The in-memory implementation
-// only works with a single replica; a Redis one replaces it so any replica
-// can match.
+// DriverIndex holds the drivers who are online. Positions don't arrive
+// through it: they stream through Kafka and the location consumer into the
+// same Redis index. The in-memory implementation serves tests and a single
+// replica; the Redis one lets any replica match.
 type DriverIndex interface {
 	// Register adds a driver, replacing any earlier registration with that ID.
 	Register(ctx context.Context, d *Driver) error
 	// Unregister removes a driver. Removing one who isn't there is not an error.
 	Unregister(ctx context.Context, driverID string) error
-	UpdateLocation(ctx context.Context, driverID string, loc Location) (*Driver, error)
 	// Nearest returns available drivers of the package within radiusMeters of
 	// from, closest first, at most limit of them. Drivers who haven't reported
 	// a location yet, or are claimed, are skipped.

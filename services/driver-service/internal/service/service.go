@@ -44,16 +44,6 @@ func (s *Service) Unregister(ctx context.Context, driverID string) error {
 	return nil
 }
 
-func (s *Service) UpdateLocation(ctx context.Context, driverID string, loc domain.Location) (*domain.Driver, error) {
-	if driverID == "" {
-		return nil, domain.ErrInvalidDriverID
-	}
-	if !loc.Valid() {
-		return nil, domain.ErrInvalidLocation
-	}
-	return s.index.UpdateLocation(ctx, driverID, loc)
-}
-
 // Match finds the nearest available driver of the package, skipping any in
 // exclude, and claims them for this offer. It returns nil when there's nobody.
 // Claiming can fail when another trip took the driver between Nearest and

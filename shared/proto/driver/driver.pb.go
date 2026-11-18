@@ -343,102 +343,6 @@ func (*UnregisterDriverResponse) Descriptor() ([]byte, []int) {
 	return file_driver_proto_rawDescGZIP(), []int{5}
 }
 
-type UpdateDriverLocationRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	DriverID      string                 `protobuf:"bytes,1,opt,name=driverID,proto3" json:"driverID,omitempty"`
-	Location      *Location              `protobuf:"bytes,2,opt,name=location,proto3" json:"location,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *UpdateDriverLocationRequest) Reset() {
-	*x = UpdateDriverLocationRequest{}
-	mi := &file_driver_proto_msgTypes[6]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *UpdateDriverLocationRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*UpdateDriverLocationRequest) ProtoMessage() {}
-
-func (x *UpdateDriverLocationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_driver_proto_msgTypes[6]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use UpdateDriverLocationRequest.ProtoReflect.Descriptor instead.
-func (*UpdateDriverLocationRequest) Descriptor() ([]byte, []int) {
-	return file_driver_proto_rawDescGZIP(), []int{6}
-}
-
-func (x *UpdateDriverLocationRequest) GetDriverID() string {
-	if x != nil {
-		return x.DriverID
-	}
-	return ""
-}
-
-func (x *UpdateDriverLocationRequest) GetLocation() *Location {
-	if x != nil {
-		return x.Location
-	}
-	return nil
-}
-
-type UpdateDriverLocationResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Driver        *Driver                `protobuf:"bytes,1,opt,name=driver,proto3" json:"driver,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *UpdateDriverLocationResponse) Reset() {
-	*x = UpdateDriverLocationResponse{}
-	mi := &file_driver_proto_msgTypes[7]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *UpdateDriverLocationResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*UpdateDriverLocationResponse) ProtoMessage() {}
-
-func (x *UpdateDriverLocationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_driver_proto_msgTypes[7]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use UpdateDriverLocationResponse.ProtoReflect.Descriptor instead.
-func (*UpdateDriverLocationResponse) Descriptor() ([]byte, []int) {
-	return file_driver_proto_rawDescGZIP(), []int{7}
-}
-
-func (x *UpdateDriverLocationResponse) GetDriver() *Driver {
-	if x != nil {
-		return x.Driver
-	}
-	return nil
-}
-
 var File_driver_proto protoreflect.FileDescriptor
 
 const file_driver_proto_rawDesc = "" +
@@ -462,16 +366,10 @@ const file_driver_proto_rawDesc = "" +
 	"\x06driver\x18\x01 \x01(\v2\x0e.driver.DriverR\x06driver\"5\n" +
 	"\x17UnregisterDriverRequest\x12\x1a\n" +
 	"\bdriverID\x18\x01 \x01(\tR\bdriverID\"\x1a\n" +
-	"\x18UnregisterDriverResponse\"g\n" +
-	"\x1bUpdateDriverLocationRequest\x12\x1a\n" +
-	"\bdriverID\x18\x01 \x01(\tR\bdriverID\x12,\n" +
-	"\blocation\x18\x02 \x01(\v2\x10.driver.LocationR\blocation\"F\n" +
-	"\x1cUpdateDriverLocationResponse\x12&\n" +
-	"\x06driver\x18\x01 \x01(\v2\x0e.driver.DriverR\x06driver2\x9a\x02\n" +
+	"\x18UnregisterDriverResponse2\xb7\x01\n" +
 	"\rDriverService\x12O\n" +
 	"\x0eRegisterDriver\x12\x1d.driver.RegisterDriverRequest\x1a\x1e.driver.RegisterDriverResponse\x12U\n" +
-	"\x10UnregisterDriver\x12\x1f.driver.UnregisterDriverRequest\x1a .driver.UnregisterDriverResponse\x12a\n" +
-	"\x14UpdateDriverLocation\x12#.driver.UpdateDriverLocationRequest\x1a$.driver.UpdateDriverLocationResponseB\x1cZ\x1ashared/proto/driver;driverb\x06proto3"
+	"\x10UnregisterDriver\x12\x1f.driver.UnregisterDriverRequest\x1a .driver.UnregisterDriverResponseB\x1cZ\x1ashared/proto/driver;driverb\x06proto3"
 
 var (
 	file_driver_proto_rawDescOnce sync.Once
@@ -485,33 +383,27 @@ func file_driver_proto_rawDescGZIP() []byte {
 	return file_driver_proto_rawDescData
 }
 
-var file_driver_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_driver_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_driver_proto_goTypes = []any{
-	(*Location)(nil),                     // 0: driver.Location
-	(*Driver)(nil),                       // 1: driver.Driver
-	(*RegisterDriverRequest)(nil),        // 2: driver.RegisterDriverRequest
-	(*RegisterDriverResponse)(nil),       // 3: driver.RegisterDriverResponse
-	(*UnregisterDriverRequest)(nil),      // 4: driver.UnregisterDriverRequest
-	(*UnregisterDriverResponse)(nil),     // 5: driver.UnregisterDriverResponse
-	(*UpdateDriverLocationRequest)(nil),  // 6: driver.UpdateDriverLocationRequest
-	(*UpdateDriverLocationResponse)(nil), // 7: driver.UpdateDriverLocationResponse
+	(*Location)(nil),                 // 0: driver.Location
+	(*Driver)(nil),                   // 1: driver.Driver
+	(*RegisterDriverRequest)(nil),    // 2: driver.RegisterDriverRequest
+	(*RegisterDriverResponse)(nil),   // 3: driver.RegisterDriverResponse
+	(*UnregisterDriverRequest)(nil),  // 4: driver.UnregisterDriverRequest
+	(*UnregisterDriverResponse)(nil), // 5: driver.UnregisterDriverResponse
 }
 var file_driver_proto_depIdxs = []int32{
 	0, // 0: driver.Driver.location:type_name -> driver.Location
 	1, // 1: driver.RegisterDriverResponse.driver:type_name -> driver.Driver
-	0, // 2: driver.UpdateDriverLocationRequest.location:type_name -> driver.Location
-	1, // 3: driver.UpdateDriverLocationResponse.driver:type_name -> driver.Driver
-	2, // 4: driver.DriverService.RegisterDriver:input_type -> driver.RegisterDriverRequest
-	4, // 5: driver.DriverService.UnregisterDriver:input_type -> driver.UnregisterDriverRequest
-	6, // 6: driver.DriverService.UpdateDriverLocation:input_type -> driver.UpdateDriverLocationRequest
-	3, // 7: driver.DriverService.RegisterDriver:output_type -> driver.RegisterDriverResponse
-	5, // 8: driver.DriverService.UnregisterDriver:output_type -> driver.UnregisterDriverResponse
-	7, // 9: driver.DriverService.UpdateDriverLocation:output_type -> driver.UpdateDriverLocationResponse
-	7, // [7:10] is the sub-list for method output_type
-	4, // [4:7] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	2, // 2: driver.DriverService.RegisterDriver:input_type -> driver.RegisterDriverRequest
+	4, // 3: driver.DriverService.UnregisterDriver:input_type -> driver.UnregisterDriverRequest
+	3, // 4: driver.DriverService.RegisterDriver:output_type -> driver.RegisterDriverResponse
+	5, // 5: driver.DriverService.UnregisterDriver:output_type -> driver.UnregisterDriverResponse
+	4, // [4:6] is the sub-list for method output_type
+	2, // [2:4] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_driver_proto_init() }
@@ -525,7 +417,7 @@ func file_driver_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_driver_proto_rawDesc), len(file_driver_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

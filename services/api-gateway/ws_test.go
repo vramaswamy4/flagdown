@@ -23,16 +23,23 @@ import (
 type fakeDriverService struct {
 	registerErr  error
 	registered   chan *pb.RegisterDriverRequest
-	located      chan *pb.UpdateDriverLocationRequest
 	unregistered chan string
 }
 
 func newFakeDriverService() *fakeDriverService {
 	return &fakeDriverService{
 		registered:   make(chan *pb.RegisterDriverRequest, 10),
-		located:      make(chan *pb.UpdateDriverLocationRequest, 10),
 		unregistered: make(chan string, 10),
 	}
+}
+
+// fakePositions records the positions the gateway would produce to Kafka.
+type fakePositions struct {
+	published chan contracts.DriverPosition
+}
+
+func (f *fakePositions) PublishPosition(ctx context.Context, p contracts.DriverPosition) {
+	f.published <- p
 }
 
 func (f *fakeDriverService) RegisterDriver(ctx context.Context, in *pb.RegisterDriverRequest, _ ...grpc.CallOption) (*pb.RegisterDriverResponse, error) {
@@ -48,11 +55,6 @@ func (f *fakeDriverService) RegisterDriver(ctx context.Context, in *pb.RegisterD
 func (f *fakeDriverService) UnregisterDriver(ctx context.Context, in *pb.UnregisterDriverRequest, _ ...grpc.CallOption) (*pb.UnregisterDriverResponse, error) {
 	f.unregistered <- in.GetDriverID()
 	return &pb.UnregisterDriverResponse{}, nil
-}
-
-func (f *fakeDriverService) UpdateDriverLocation(ctx context.Context, in *pb.UpdateDriverLocationRequest, _ ...grpc.CallOption) (*pb.UpdateDriverLocationResponse, error) {
-	f.located <- in
-	return &pb.UpdateDriverLocationResponse{}, nil
 }
 
 // fakeBroker records what the gateway publishes.
@@ -72,20 +74,21 @@ func (f *fakeBroker) Publish(ctx context.Context, key string, msg contracts.Amqp
 
 func gatewayWith(t *testing.T, drivers *fakeDriverService) string {
 	t.Helper()
-	url, _, _ := gatewayWithBroker(t, drivers)
+	url, _, _, _ := gatewayWithBroker(t, drivers)
 	return url
 }
 
-func gatewayWithBroker(t *testing.T, drivers *fakeDriverService) (string, *fakeBroker, *connections) {
+func gatewayWithBroker(t *testing.T, drivers *fakeDriverService) (string, *fakeBroker, *connections, *fakePositions) {
 	t.Helper()
 	broker := &fakeBroker{published: make(chan published, 10)}
+	positions := &fakePositions{published: make(chan contracts.DriverPosition, 10)}
 	conns := newConnections()
 	srv := httptest.NewServer(routes(
 		&tripHandlers{trip: &fakeTripClient{t: t}},
-		&wsHandlers{driverService: drivers, conns: conns, broker: broker},
+		&wsHandlers{driverService: drivers, conns: conns, broker: broker, positions: positions},
 	))
 	t.Cleanup(srv.Close)
-	return "ws" + strings.TrimPrefix(srv.URL, "http"), broker, conns
+	return "ws" + strings.TrimPrefix(srv.URL, "http"), broker, conns, positions
 }
 
 func receive[T any](t *testing.T, ch <-chan T, what string) T {
@@ -102,7 +105,8 @@ func receive[T any](t *testing.T, ch <-chan T, what string) T {
 
 func TestDriverSocketLifecycle(t *testing.T) {
 	drivers := newFakeDriverService()
-	url := gatewayWith(t, drivers) + "/ws/drivers?userID=d1&packageSlug=sedan"
+	base, _, _, positions := gatewayWithBroker(t, drivers)
+	url := base + "/ws/drivers?userID=d1&packageSlug=sedan"
 
 	conn, _, err := websocket.DefaultDialer.Dial(url, nil)
 	if err != nil {
@@ -136,9 +140,10 @@ func TestDriverSocketLifecycle(t *testing.T) {
 	)); err != nil {
 		t.Fatal(err)
 	}
-	loc := receive(t, drivers.located, "UpdateDriverLocation")
-	if loc.GetDriverID() != "d1" || loc.GetLocation().GetLatitude() != 37.7749 || loc.GetLocation().GetLongitude() != -122.4194 {
-		t.Errorf("forwarded %v", loc)
+	// It goes to the location stream, with the package from the registration.
+	pos := receive(t, positions.published, "a produced position")
+	if pos.DriverID != "d1" || pos.PackageSlug != "sedan" || pos.Latitude != 37.7749 || pos.Longitude != -122.4194 || pos.At.IsZero() {
+		t.Errorf("produced %+v", pos)
 	}
 
 	// Closing the tab takes the driver offline.
@@ -151,7 +156,8 @@ func TestDriverSocketLifecycle(t *testing.T) {
 
 func TestMalformedLocationIsIgnored(t *testing.T) {
 	drivers := newFakeDriverService()
-	conn, _, err := websocket.DefaultDialer.Dial(gatewayWith(t, drivers)+"/ws/drivers?userID=d1&packageSlug=sedan", nil)
+	base, _, _, positions := gatewayWithBroker(t, drivers)
+	conn, _, err := websocket.DefaultDialer.Dial(base+"/ws/drivers?userID=d1&packageSlug=sedan", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,11 +166,13 @@ func TestMalformedLocationIsIgnored(t *testing.T) {
 	_ = conn.ReadJSON(&first)
 
 	_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"driver.cmd.location","data":{"geohash":"9q8yyk8"}}`))
+	_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"driver.cmd.location","data":{"location":{"latitude":-122.4,"longitude":37.7}}}`))
 	_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"driver.cmd.location","data":{"location":{"latitude":1,"longitude":2}}}`))
 
-	// Only the well-formed one gets through, and the socket survived the bad one.
-	if loc := receive(t, drivers.located, "UpdateDriverLocation"); loc.GetLocation().GetLatitude() != 1 {
-		t.Errorf("forwarded %v, want the second message", loc)
+	// Only the well-formed, in-range one gets through, and the socket survived
+	// the bad ones.
+	if pos := receive(t, positions.published, "a produced position"); pos.Latitude != 1 {
+		t.Errorf("produced %+v, want the third message", pos)
 	}
 }
 
@@ -221,7 +229,7 @@ func dialDriver(t *testing.T, url, id string) *websocket.Conn {
 }
 
 func TestDriverAnswersArePublished(t *testing.T) {
-	url, broker, _ := gatewayWithBroker(t, newFakeDriverService())
+	url, broker, _, _ := gatewayWithBroker(t, newFakeDriverService())
 	conn := dialDriver(t, url, "d1")
 
 	// Exactly what the web app's driver screen sends.
@@ -240,7 +248,7 @@ func TestDriverAnswersArePublished(t *testing.T) {
 
 // One driver mustn't be able to answer an offer made to another.
 func TestAnswerForAnotherDriverIsIgnored(t *testing.T) {
-	url, broker, _ := gatewayWithBroker(t, newFakeDriverService())
+	url, broker, _, _ := gatewayWithBroker(t, newFakeDriverService())
 	conn := dialDriver(t, url, "d1")
 
 	_ = conn.WriteMessage(websocket.TextMessage, []byte(
@@ -256,7 +264,7 @@ func TestAnswerForAnotherDriverIsIgnored(t *testing.T) {
 }
 
 func TestNotificationsReachTheOwnersSocket(t *testing.T) {
-	url, _, conns := gatewayWithBroker(t, newFakeDriverService())
+	url, _, conns, _ := gatewayWithBroker(t, newFakeDriverService())
 
 	rider, _, err := websocket.DefaultDialer.Dial(url+"/ws/riders?userID=rider-1", nil)
 	if err != nil {

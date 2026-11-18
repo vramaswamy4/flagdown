@@ -3,19 +3,25 @@ package main
 import (
 	"context"
 	"errors"
+	"flagdown/services/driver-service/internal/domain"
 	"flagdown/services/driver-service/internal/events"
 	"flagdown/services/driver-service/internal/grpc"
 	"flagdown/services/driver-service/internal/index"
 	"flagdown/services/driver-service/internal/service"
 	"flagdown/shared/env"
+	"flagdown/shared/geo"
 	"flagdown/shared/messaging"
+	"flagdown/shared/retry"
+	"fmt"
 	"log"
 	"net"
 	"os"
 	"os/signal"
 	"sync/atomic"
 	"syscall"
+	"time"
 
+	"github.com/redis/go-redis/v9"
 	grpcserver "google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -24,6 +30,9 @@ import (
 var (
 	grpcAddr    = env.GetString("GRPC_ADDR", ":9092")
 	rabbitmqURI = env.GetString("RABBITMQ_URI", "amqp://flagdown:flagdown@localhost:5672/")
+	// Without REDIS_ADDR the index is in memory: fine for one replica, but
+	// nothing feeds it positions, so it only suits tests.
+	redisAddr = env.GetString("REDIS_ADDR", "")
 	// How far from the pickup a driver can be and still be offered the trip.
 	matchRadiusMeters = float64(env.GetInt("MATCH_RADIUS_METERS", 10000))
 )
@@ -57,7 +66,11 @@ func main() {
 		}
 	}()
 
-	svc := service.New(index.NewMemory())
+	idx, err := openIndex(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	svc := service.New(idx)
 
 	go func() {
 		err := events.NewTripConsumer(broker, svc, matchRadiusMeters).Run(ctx)
@@ -95,4 +108,20 @@ func main() {
 	if failed.Load() {
 		os.Exit(1)
 	}
+}
+
+func openIndex(ctx context.Context) (domain.DriverIndex, error) {
+	if redisAddr == "" {
+		log.Println("REDIS_ADDR not set: using an in-memory index that receives no positions")
+		return index.NewMemory(), nil
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: redisAddr})
+	err := retry.WithBackoff(ctx, retry.Config{MaxRetries: 20, InitialWait: time.Second, MaxWait: 10 * time.Second}, func() error {
+		return rdb.Ping(ctx).Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reach Redis at %s: %w", redisAddr, err)
+	}
+	log.Println("Connected to Redis")
+	return index.NewRedis(geo.NewStore(rdb)), nil
 }

@@ -11,13 +11,18 @@ import (
 	"time"
 
 	"flagdown/services/api-gateway/grpc_clients"
+	"flagdown/shared/contracts"
 	"flagdown/shared/env"
 	"flagdown/shared/messaging"
+	"flagdown/shared/stream"
+
+	"github.com/twmb/franz-go/pkg/kgo"
 )
 
 var (
-	httpAddr    = env.GetString("HTTP_ADDR", ":8081")
-	rabbitmqURI = env.GetString("RABBITMQ_URI", "amqp://flagdown:flagdown@localhost:5672/")
+	httpAddr     = env.GetString("HTTP_ADDR", ":8081")
+	rabbitmqURI  = env.GetString("RABBITMQ_URI", "amqp://flagdown:flagdown@localhost:5672/")
+	kafkaBrokers = env.GetString("KAFKA_BROKERS", "localhost:29092")
 )
 
 func main() {
@@ -47,6 +52,18 @@ func main() {
 	defer broker.Close()
 	log.Println("Connected to RabbitMQ")
 
+	positions, err := stream.Connect(ctx, kafkaBrokers, kgo.DefaultProduceTopic(contracts.DriverLocationsTopic))
+	if err != nil {
+		log.Fatal(err)
+	}
+	// Deferred calls run in reverse: flush what's buffered, then close.
+	defer positions.Close()
+	defer positions.Flush(context.Background())
+	if err := stream.EnsureTopic(ctx, positions, contracts.DriverLocationsTopic, 3); err != nil {
+		log.Fatal(err)
+	}
+	log.Println("Connected to Kafka")
+
 	conns := newConnections()
 
 	// Losing the broker, or the subscription stopping, ends the process with a
@@ -69,7 +86,7 @@ func main() {
 		Addr: httpAddr,
 		Handler: routes(
 			&tripHandlers{trip: tripClient.Client},
-			&wsHandlers{driverService: driverClient.Client, conns: conns, broker: broker},
+			&wsHandlers{driverService: driverClient.Client, conns: conns, broker: broker, positions: &kafkaPositions{cl: positions}},
 		),
 	}
 

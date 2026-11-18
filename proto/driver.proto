@@ -4,13 +4,12 @@ package driver;
 
 option go_package = "shared/proto/driver;driver";
 
-// DriverService tracks which drivers are online, for which ride package, and
-// where they are. The gateway calls it as driver WebSockets connect, report
-// positions and disconnect.
+// DriverService tracks which drivers are online and for which ride package.
+// The gateway calls it as driver WebSockets connect and disconnect. Positions
+// don't come through here: they stream through Kafka (driver.locations).
 service DriverService {
     rpc RegisterDriver(RegisterDriverRequest) returns (RegisterDriverResponse);
     rpc UnregisterDriver(UnregisterDriverRequest) returns (UnregisterDriverResponse);
-    rpc UpdateDriverLocation(UpdateDriverLocationRequest) returns (UpdateDriverLocationResponse);
 }
 
 message Location {
@@ -44,12 +43,3 @@ message UnregisterDriverRequest {
 }
 
 message UnregisterDriverResponse {}
-
-message UpdateDriverLocationRequest {
-    string driverID = 1;
-    Location location = 2;
-}
-
-message UpdateDriverLocationResponse {
-    Driver driver = 1;
-}

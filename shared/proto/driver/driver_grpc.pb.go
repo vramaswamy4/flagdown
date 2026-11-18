@@ -19,22 +19,20 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	DriverService_RegisterDriver_FullMethodName       = "/driver.DriverService/RegisterDriver"
-	DriverService_UnregisterDriver_FullMethodName     = "/driver.DriverService/UnregisterDriver"
-	DriverService_UpdateDriverLocation_FullMethodName = "/driver.DriverService/UpdateDriverLocation"
+	DriverService_RegisterDriver_FullMethodName   = "/driver.DriverService/RegisterDriver"
+	DriverService_UnregisterDriver_FullMethodName = "/driver.DriverService/UnregisterDriver"
 )
 
 // DriverServiceClient is the client API for DriverService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// DriverService tracks which drivers are online, for which ride package, and
-// where they are. The gateway calls it as driver WebSockets connect, report
-// positions and disconnect.
+// DriverService tracks which drivers are online and for which ride package.
+// The gateway calls it as driver WebSockets connect and disconnect. Positions
+// don't come through here: they stream through Kafka (driver.locations).
 type DriverServiceClient interface {
 	RegisterDriver(ctx context.Context, in *RegisterDriverRequest, opts ...grpc.CallOption) (*RegisterDriverResponse, error)
 	UnregisterDriver(ctx context.Context, in *UnregisterDriverRequest, opts ...grpc.CallOption) (*UnregisterDriverResponse, error)
-	UpdateDriverLocation(ctx context.Context, in *UpdateDriverLocationRequest, opts ...grpc.CallOption) (*UpdateDriverLocationResponse, error)
 }
 
 type driverServiceClient struct {
@@ -65,27 +63,16 @@ func (c *driverServiceClient) UnregisterDriver(ctx context.Context, in *Unregist
 	return out, nil
 }
 
-func (c *driverServiceClient) UpdateDriverLocation(ctx context.Context, in *UpdateDriverLocationRequest, opts ...grpc.CallOption) (*UpdateDriverLocationResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(UpdateDriverLocationResponse)
-	err := c.cc.Invoke(ctx, DriverService_UpdateDriverLocation_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // DriverServiceServer is the server API for DriverService service.
 // All implementations must embed UnimplementedDriverServiceServer
 // for forward compatibility.
 //
-// DriverService tracks which drivers are online, for which ride package, and
-// where they are. The gateway calls it as driver WebSockets connect, report
-// positions and disconnect.
+// DriverService tracks which drivers are online and for which ride package.
+// The gateway calls it as driver WebSockets connect and disconnect. Positions
+// don't come through here: they stream through Kafka (driver.locations).
 type DriverServiceServer interface {
 	RegisterDriver(context.Context, *RegisterDriverRequest) (*RegisterDriverResponse, error)
 	UnregisterDriver(context.Context, *UnregisterDriverRequest) (*UnregisterDriverResponse, error)
-	UpdateDriverLocation(context.Context, *UpdateDriverLocationRequest) (*UpdateDriverLocationResponse, error)
 	mustEmbedUnimplementedDriverServiceServer()
 }
 
@@ -101,9 +88,6 @@ func (UnimplementedDriverServiceServer) RegisterDriver(context.Context, *Registe
 }
 func (UnimplementedDriverServiceServer) UnregisterDriver(context.Context, *UnregisterDriverRequest) (*UnregisterDriverResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UnregisterDriver not implemented")
-}
-func (UnimplementedDriverServiceServer) UpdateDriverLocation(context.Context, *UpdateDriverLocationRequest) (*UpdateDriverLocationResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method UpdateDriverLocation not implemented")
 }
 func (UnimplementedDriverServiceServer) mustEmbedUnimplementedDriverServiceServer() {}
 func (UnimplementedDriverServiceServer) testEmbeddedByValue()                       {}
@@ -162,24 +146,6 @@ func _DriverService_UnregisterDriver_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
-func _DriverService_UpdateDriverLocation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(UpdateDriverLocationRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(DriverServiceServer).UpdateDriverLocation(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: DriverService_UpdateDriverLocation_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(DriverServiceServer).UpdateDriverLocation(ctx, req.(*UpdateDriverLocationRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 // DriverService_ServiceDesc is the grpc.ServiceDesc for DriverService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -194,10 +160,6 @@ var DriverService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UnregisterDriver",
 			Handler:    _DriverService_UnregisterDriver_Handler,
-		},
-		{
-			MethodName: "UpdateDriverLocation",
-			Handler:    _DriverService_UpdateDriverLocation_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

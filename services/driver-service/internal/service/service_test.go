@@ -52,19 +52,3 @@ func TestIdentityIsStableAcrossReconnects(t *testing.T) {
 		t.Errorf("plate %q doesn't look like a California plate", first.CarPlate)
 	}
 }
-
-func TestUpdateLocationValidates(t *testing.T) {
-	svc := New(index.NewMemory())
-	_, _ = svc.Register(ctx, "d1", "sedan")
-
-	if _, err := svc.UpdateLocation(ctx, "d1", domain.Location{Latitude: -122.4, Longitude: 37.7}); !errors.Is(err, domain.ErrInvalidLocation) {
-		t.Errorf("swapped coordinates: got %v, want ErrInvalidLocation", err)
-	}
-	if _, err := svc.UpdateLocation(ctx, "nobody", domain.Location{Latitude: 37.7, Longitude: -122.4}); !errors.Is(err, domain.ErrDriverNotFound) {
-		t.Errorf("unknown driver: got %v, want ErrDriverNotFound", err)
-	}
-	d, err := svc.UpdateLocation(ctx, "d1", domain.Location{Latitude: 37.7, Longitude: -122.4})
-	if err != nil || d.Location == nil || d.Location.Latitude != 37.7 {
-		t.Errorf("valid update: got %+v, %v", d, err)
-	}
-}

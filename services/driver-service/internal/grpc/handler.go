@@ -41,19 +41,6 @@ func (h *handler) UnregisterDriver(ctx context.Context, req *pb.UnregisterDriver
 	return &pb.UnregisterDriverResponse{}, nil
 }
 
-func (h *handler) UpdateDriverLocation(ctx context.Context, req *pb.UpdateDriverLocationRequest) (*pb.UpdateDriverLocationResponse, error) {
-	if req.GetLocation() == nil {
-		return nil, status.Error(codes.InvalidArgument, "location is required")
-	}
-	loc := domain.Location{Latitude: req.GetLocation().GetLatitude(), Longitude: req.GetLocation().GetLongitude()}
-
-	d, err := h.service.UpdateLocation(ctx, req.GetDriverID(), loc)
-	if err != nil {
-		return nil, toStatus(err, "update driver location")
-	}
-	return &pb.UpdateDriverLocationResponse{Driver: toProto(d)}, nil
-}
-
 func toProto(d *domain.Driver) *pb.Driver {
 	out := &pb.Driver{
 		Id:             d.ID,
