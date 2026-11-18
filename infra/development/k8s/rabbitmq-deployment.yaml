@@ -1,3 +1,15 @@
+# RabbitMQ sizes its memory watermark from the machine's memory, not the
+# container's limit: inside a 512Mi container it set itself 4.7 GiB and would
+# have been OOM-killed long before applying backpressure. An absolute
+# watermark below the limit makes it block publishers instead.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rabbitmq-config
+data:
+  10-memory.conf: |
+    vm_memory_high_watermark.absolute = 384MiB
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -27,6 +39,10 @@ spec:
               value: flagdown
             - name: RABBITMQ_DEFAULT_PASS
               value: flagdown
+          volumeMounts:
+            - name: config
+              mountPath: /etc/rabbitmq/conf.d/10-memory.conf
+              subPath: 10-memory.conf
           readinessProbe:
             exec:
               command: ["rabbitmq-diagnostics", "-q", "check_port_connectivity"]
@@ -46,6 +62,10 @@ spec:
             limits:
               memory: "512Mi"
               cpu: "500m"
+      volumes:
+        - name: config
+          configMap:
+            name: rabbitmq-config
 ---
 apiVersion: v1
 kind: Service
