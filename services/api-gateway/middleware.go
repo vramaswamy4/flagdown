@@ -1,6 +1,9 @@
 package main
 
-import "net/http"
+import (
+	"flagdown/shared/metrics"
+	"net/http"
+)
 
 func routes(trips *tripHandlers, sockets *wsHandlers) http.Handler {
 	mux := http.NewServeMux()
@@ -12,7 +15,8 @@ func routes(trips *tripHandlers, sockets *wsHandlers) http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	return withCORS(mux)
+	mux.Handle("GET /metrics", metrics.Handler())
+	return withCORS(metrics.HTTP(mux))
 }
 
 // withCORS lets the web app, served from another origin, call the gateway. It

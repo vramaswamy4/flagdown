@@ -96,6 +96,7 @@ func TestPublishAndConsume(t *testing.T) {
 	got := consumeInto(t, b, queue, func(Message) error { return nil })
 
 	data := json.RawMessage(`{"trip":{"id":"t1","userID":"rider-1"}}`)
+	sent := time.Now()
 	if err := b.Publish(context.Background(), contracts.TripEventCreated, contracts.AmqpMessage{OwnerID: "rider-1", Data: data}); err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +104,10 @@ func TestPublishAndConsume(t *testing.T) {
 	msg := next(t, got)
 	if msg.OwnerID != "rider-1" || string(msg.Data) != string(data) || msg.RoutingKey != contracts.TripEventCreated {
 		t.Errorf("got %+v", msg)
+	}
+	// The publish time survives the broker's header encoding, to the microsecond.
+	if d := msg.PublishedAt.Sub(sent); d < 0 || d > time.Second {
+		t.Errorf("PublishedAt = %v, sent at %v", msg.PublishedAt, sent)
 	}
 }
 

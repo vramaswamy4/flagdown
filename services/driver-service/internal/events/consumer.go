@@ -11,6 +11,7 @@ import (
 	tripPb "flagdown/shared/proto/trip"
 	"fmt"
 	"log"
+	"time"
 )
 
 // Matcher is what the consumer needs from the driver service.
@@ -62,6 +63,7 @@ func (c *TripConsumer) handle(ctx context.Context, msg messaging.Message) error 
 	}
 
 	if driver == nil {
+		matches.WithLabelValues("no_drivers").Inc()
 		log.Printf("trip %s: no %s drivers left within %.0f m", req.Trip.GetId(), req.PackageSlug, c.radiusMeters)
 		data, _ := json.Marshal(contracts.TripEventData{Trip: req.Trip})
 		return c.publisher.Publish(ctx, contracts.TripEventNoDriversFound, contracts.AmqpMessage{OwnerID: req.RiderID, Data: data})
@@ -79,6 +81,12 @@ func (c *TripConsumer) handle(ctx context.Context, msg messaging.Message) error 
 		return fmt.Errorf("offer trip %s to %s: %w", req.Trip.GetId(), driver.ID, err)
 	}
 	log.Printf("trip %s: offered to %s (%s)", req.Trip.GetId(), driver.ID, driver.Name)
+	matches.WithLabelValues("offered").Inc()
+	// The first offer of a new trip: how long the rider waited for matching,
+	// from the trip service announcing the trip to the offer going out.
+	if msg.RoutingKey == contracts.TripEventCreated && !msg.PublishedAt.IsZero() {
+		matchLatency.Observe(time.Since(msg.PublishedAt).Seconds())
+	}
 	return nil
 }
 

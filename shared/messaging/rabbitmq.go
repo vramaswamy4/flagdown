@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"flagdown/shared/contracts"
+	"flagdown/shared/metrics"
 	"flagdown/shared/retry"
 	"fmt"
 	"log"
@@ -80,18 +81,28 @@ func (b *Broker) Publish(ctx context.Context, routingKey string, msg contracts.A
 	err = b.ch.PublishWithContext(ctx, b.exchange, routingKey, false, false, amqp.Publishing{
 		ContentType:  "application/json",
 		DeliveryMode: amqp.Persistent,
-		Body:         body,
+		// AMQP's own timestamp property has one-second resolution, too coarse
+		// for latencies measured in milliseconds.
+		Headers: amqp.Table{publishedAtHeader: time.Now().UnixMicro()},
+		Body:    body,
 	})
 	if err != nil {
+		metrics.MessagesPublished.WithLabelValues(routingKey, "error").Inc()
 		return fmt.Errorf("publish %s: %w", routingKey, err)
 	}
+	metrics.MessagesPublished.WithLabelValues(routingKey, "ok").Inc()
 	return nil
 }
+
+const publishedAtHeader = "x-published-at-us"
 
 // Message is one delivery: the envelope plus the routing key it arrived with,
 // so a handler bound to several keys can tell them apart.
 type Message struct {
 	RoutingKey string
+	// PublishedAt is when the publisher sent it, by the publisher's clock; zero
+	// if it didn't say.
+	PublishedAt time.Time
 	contracts.AmqpMessage
 }
 
@@ -167,15 +178,21 @@ func consume(ctx context.Context, ch *amqp.Channel, queue string, h Handler) err
 var handlerRetry = retry.Config{MaxRetries: 3, InitialWait: 250 * time.Millisecond, MaxWait: 2 * time.Second}
 
 func handle(ctx context.Context, queue string, d amqp.Delivery, h Handler) {
+	start := time.Now()
 	var msg Message
 	if err := json.Unmarshal(d.Body, &msg.AmqpMessage); err != nil {
 		log.Printf("%s: malformed message, dead-lettering: %v", queue, err)
 		_ = d.Nack(false, false) // retrying can't fix it
+		metrics.MessagesConsumed.WithLabelValues(d.RoutingKey, "malformed").Inc()
 		return
 	}
 	msg.RoutingKey = d.RoutingKey
+	if us, ok := d.Headers[publishedAtHeader].(int64); ok {
+		msg.PublishedAt = time.UnixMicro(us)
+	}
 
 	err := retry.WithBackoff(ctx, handlerRetry, func() error { return h(ctx, msg) })
+	outcome := "acked"
 	switch {
 	case err == nil:
 		if err := d.Ack(false); err != nil {
@@ -185,8 +202,12 @@ func handle(ctx context.Context, queue string, d amqp.Delivery, h Handler) {
 		// Shutting down mid-retry: put it back for the next consumer rather than
 		// dead-letter a message that may well be fine.
 		_ = d.Nack(false, true)
+		outcome = "requeued"
 	default:
 		log.Printf("%s: %s failed after retries, dead-lettering: %v", queue, msg.RoutingKey, err)
 		_ = d.Nack(false, false)
+		outcome = "dead_lettered"
 	}
+	metrics.MessagesConsumed.WithLabelValues(msg.RoutingKey, outcome).Inc()
+	metrics.MessageHandling.WithLabelValues(msg.RoutingKey).Observe(time.Since(start).Seconds())
 }

@@ -30,6 +30,7 @@ func Apply(ctx context.Context, index Index, value []byte) error {
 	if _, err := index.RecordPosition(ctx, p); err != nil {
 		return err
 	}
+	positionsApplied.Inc()
 	return nil
 }
 
@@ -58,6 +59,7 @@ func Run(ctx context.Context, cl *kgo.Client, store *geo.Store) error {
 				failed = fmt.Errorf("partition %d offset %d: %w", r.Partition, r.Offset, err)
 			}
 		})
+		recordLag(fetches)
 		if failed != nil {
 			// Redis is unreachable. Not committing means these records come
 			// back after the restart that follows.

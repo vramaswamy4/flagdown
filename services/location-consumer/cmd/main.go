@@ -9,6 +9,7 @@ import (
 	"flagdown/shared/contracts"
 	"flagdown/shared/env"
 	"flagdown/shared/geo"
+	"flagdown/shared/metrics"
 	"flagdown/shared/retry"
 	"flagdown/shared/stream"
 	"fmt"
@@ -99,6 +100,7 @@ func sweep(ctx context.Context, store *geo.Store) {
 func serveHealth() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, "ok") })
+	mux.Handle("GET /metrics", metrics.Handler())
 	if err := http.ListenAndServe(httpAddr, mux); err != nil {
 		log.Printf("health server: %v", err)
 	}

@@ -11,6 +11,7 @@ import (
 	"flagdown/shared/env"
 	"flagdown/shared/geo"
 	"flagdown/shared/messaging"
+	"flagdown/shared/metrics"
 	"flagdown/shared/retry"
 	"fmt"
 	"log"
@@ -28,6 +29,8 @@ import (
 )
 
 var (
+	// Prometheus scrapes this; the gRPC port speaks only gRPC.
+	metricsAddr = env.GetString("METRICS_ADDR", ":9100")
 	grpcAddr    = env.GetString("GRPC_ADDR", ":9092")
 	rabbitmqURI = env.GetString("RABBITMQ_URI", "amqp://flagdown:flagdown@localhost:5672/")
 	// Without REDIS_ADDR the index is in memory: fine for one replica, but
@@ -86,7 +89,8 @@ func main() {
 		log.Fatalf("listen on %s: %v", grpcAddr, err)
 	}
 
-	server := grpcserver.NewServer()
+	metrics.Serve(metricsAddr)
+	server := grpcserver.NewServer(grpcserver.UnaryInterceptor(metrics.UnaryServerInterceptor()))
 	healthServer := health.NewServer()
 	healthpb.RegisterHealthServer(server, healthServer)
 	grpc.Register(server, svc)

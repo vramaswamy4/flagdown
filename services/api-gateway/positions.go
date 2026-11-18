@@ -30,7 +30,10 @@ func (k *kafkaPositions) PublishPosition(ctx context.Context, p contracts.Driver
 	k.cl.Produce(ctx, &kgo.Record{Topic: contracts.DriverLocationsTopic, Key: []byte(p.DriverID), Value: value},
 		func(r *kgo.Record, err error) {
 			if err != nil {
+				positionsProduced.WithLabelValues("error").Inc()
 				log.Printf("driver %s: produce position: %v", p.DriverID, err)
+				return
 			}
+			positionsProduced.WithLabelValues("ok").Inc()
 		})
 }

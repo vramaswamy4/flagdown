@@ -10,6 +10,7 @@ import (
 	"flagdown/services/trip-service/internal/service"
 	"flagdown/shared/env"
 	"flagdown/shared/messaging"
+	"flagdown/shared/metrics"
 	"flagdown/shared/retry"
 	"fmt"
 	"log"
@@ -28,6 +29,8 @@ import (
 )
 
 var (
+	// Prometheus scrapes this; the gRPC port speaks only gRPC.
+	metricsAddr = env.GetString("METRICS_ADDR", ":9100")
 	grpcAddr    = env.GetString("GRPC_ADDR", ":9093")
 	rabbitmqURI = env.GetString("RABBITMQ_URI", "amqp://flagdown:flagdown@localhost:5672/")
 	// With no MONGODB_URI the service keeps trips in memory, which is fine for
@@ -104,7 +107,8 @@ func main() {
 		log.Fatalf("listen on %s: %v", grpcAddr, err)
 	}
 
-	server := grpcserver.NewServer()
+	metrics.Serve(metricsAddr)
+	server := grpcserver.NewServer(grpcserver.UnaryInterceptor(metrics.UnaryServerInterceptor()))
 	healthServer := health.NewServer()
 	healthpb.RegisterHealthServer(server, healthServer)
 	grpc.NewGRPCHandler(server, svc)

@@ -58,6 +58,8 @@ func (h *wsHandlers) riders(w http.ResponseWriter, r *http.Request) {
 	cl := h.conns.add(userID, conn)
 	defer h.conns.remove(userID, cl)
 	defer h.nearby.removeRider(userID, cl)
+	openSockets.WithLabelValues("rider").Inc()
+	defer openSockets.WithLabelValues("rider").Dec()
 
 	// Reading is also how a closed socket is noticed.
 	for {
@@ -123,6 +125,8 @@ func (h *wsHandlers) drivers(w http.ResponseWriter, r *http.Request) {
 
 	cl := h.conns.add(driverID, conn)
 	defer h.conns.remove(driverID, cl)
+	openSockets.WithLabelValues("driver").Inc()
+	defer openSockets.WithLabelValues("driver").Dec()
 
 	if err := cl.write(contracts.WSMessage{Type: contracts.DriverCmdRegister, Data: reg.GetDriver()}); err != nil {
 		log.Printf("driver %s: send registration: %v", driverID, err)
