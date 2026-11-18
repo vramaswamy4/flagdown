@@ -3,7 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
-	"math"
+	"flagdown/shared/geo"
 )
 
 type Location struct {
@@ -59,14 +59,7 @@ var packages = map[string]bool{"sedan": true, "suv": true, "van": true, "luxury"
 
 func ValidPackage(slug string) bool { return packages[slug] }
 
-const earthRadiusMeters = 6371000
-
 // DistanceMeters is the great-circle (haversine) distance between two points.
 func DistanceMeters(a, b Location) float64 {
-	rad := func(deg float64) float64 { return deg * math.Pi / 180 }
-	dLat := rad(b.Latitude - a.Latitude)
-	dLon := rad(b.Longitude - a.Longitude)
-	h := math.Sin(dLat/2)*math.Sin(dLat/2) +
-		math.Cos(rad(a.Latitude))*math.Cos(rad(b.Latitude))*math.Sin(dLon/2)*math.Sin(dLon/2)
-	return 2 * earthRadiusMeters * math.Asin(math.Sqrt(h))
+	return geo.DistanceMeters(a.Latitude, a.Longitude, b.Latitude, b.Longitude)
 }
