@@ -89,6 +89,7 @@ func main() {
 	go near.push(ctx, nearbyEvery)
 
 	conns := newConnections()
+	trips := newRecentTrips()
 
 	// Losing the broker, or the subscription stopping, ends the process with a
 	// non-zero exit so Kubernetes restarts it and it reconnects. That drops
@@ -100,7 +101,7 @@ func main() {
 		}
 	}()
 	go func() {
-		err := broker.Subscribe(ctx, notificationKeys, notify(conns))
+		err := broker.Subscribe(ctx, notificationKeys, both(notify(conns), trips.record))
 		if err != nil && !errors.Is(err, context.Canceled) {
 			brokerFailed <- err
 		}
@@ -111,6 +112,7 @@ func main() {
 		Handler: routes(
 			&tripHandlers{trip: tripClient.Client},
 			&wsHandlers{driverService: driverClient.Client, conns: conns, broker: broker, positions: &kafkaPositions{cl: positions}, nearby: near},
+			&opsHandlers{trips: trips, nearby: near, replayer: &kafkaReplayer{brokers: kafkaBrokers, admin: positions, topic: contracts.DriverLocationsTopic}},
 		),
 	}
 

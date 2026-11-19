@@ -6,12 +6,15 @@ import (
 	"net/http"
 )
 
-func routes(trips *tripHandlers, sockets *wsHandlers) http.Handler {
+func routes(trips *tripHandlers, sockets *wsHandlers, ops *opsHandlers) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /trip/preview", trips.previewTrip)
 	mux.HandleFunc("POST /trip/start", trips.startTrip)
 	mux.HandleFunc("GET /ws/drivers", sockets.drivers)
 	mux.HandleFunc("GET /ws/riders", sockets.riders)
+	mux.HandleFunc("GET /ws/ops", ops.opsSocket)
+	mux.HandleFunc("GET /ops/trips", ops.listTrips)
+	mux.HandleFunc("GET /ops/trips/{id}/replay", ops.replayTrip)
 	// For Kubernetes' probes: the process is up and serving HTTP.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

@@ -56,6 +56,15 @@ type nearbyDriver struct {
 	PackageSlug string     `json:"packageSlug"`
 }
 
+func toNearbyDriver(p contracts.DriverPosition) nearbyDriver {
+	return nearbyDriver{
+		ID:          p.DriverID,
+		Location:    coordinate{p.Latitude, p.Longitude},
+		Geohash:     geohash.EncodeWithPrecision(p.Latitude, p.Longitude, 7),
+		PackageSlug: p.PackageSlug,
+	}
+}
+
 func newNearby() *nearby {
 	return &nearby{drivers: make(map[string]contracts.DriverPosition), riders: make(map[string]rider)}
 }
@@ -115,12 +124,7 @@ func (n *nearby) snapshot(now time.Time) map[*client][]nearbyDriver {
 			if dist > nearbyRadiusMeters {
 				continue
 			}
-			near = append(near, found{nearbyDriver{
-				ID:          p.DriverID,
-				Location:    coordinate{p.Latitude, p.Longitude},
-				Geohash:     geohash.EncodeWithPrecision(p.Latitude, p.Longitude, 7),
-				PackageSlug: p.PackageSlug,
-			}, dist})
+			near = append(near, found{toNearbyDriver(p), dist})
 		}
 		sort.Slice(near, func(i, j int) bool { return near[i].distance < near[j].distance })
 		if len(near) > nearbyLimit {

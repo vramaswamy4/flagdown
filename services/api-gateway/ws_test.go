@@ -88,6 +88,7 @@ func gatewayWithBroker(t *testing.T, drivers *fakeDriverService) (string, *fakeB
 	srv := httptest.NewServer(routes(
 		&tripHandlers{trip: &fakeTripClient{t: t}},
 		&wsHandlers{driverService: drivers, conns: conns, broker: broker, positions: positions, nearby: newNearby()},
+		&opsHandlers{trips: newRecentTrips(), nearby: newNearby()},
 	))
 	t.Cleanup(srv.Close)
 	return "ws" + strings.TrimPrefix(srv.URL, "http"), broker, conns, positions

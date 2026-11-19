@@ -10,7 +10,7 @@ import (
 // A browser sends a preflight before any cross-origin POST with a JSON
 // content type. It has to succeed, with headers that allow the real request.
 func TestPreflightIsAnswered(t *testing.T) {
-	handler := routes(&tripHandlers{trip: &fakeTripClient{t: t}}, &wsHandlers{})
+	handler := routes(&tripHandlers{trip: &fakeTripClient{t: t}}, &wsHandlers{}, &opsHandlers{})
 
 	req := httptest.NewRequest(http.MethodOptions, "/trip/preview", nil)
 	req.Header.Set("Origin", "http://localhost:3000")
@@ -35,7 +35,7 @@ func TestPreflightIsAnswered(t *testing.T) {
 }
 
 func TestRealRequestsCarryCORSHeaders(t *testing.T) {
-	handler := routes(&tripHandlers{trip: &fakeTripClient{t: t}}, &wsHandlers{})
+	handler := routes(&tripHandlers{trip: &fakeTripClient{t: t}}, &wsHandlers{}, &opsHandlers{})
 
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/trip/start", strings.NewReader(`{}`)))
