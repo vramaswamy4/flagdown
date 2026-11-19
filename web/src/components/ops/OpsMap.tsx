@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import DeckGL from '@deck.gl/react';
-import { Map } from 'react-map-gl/maplibre';
+import { AttributionControl, Map } from 'react-map-gl/maplibre';
 import { H3HexagonLayer } from '@deck.gl/geo-layers';
 import { PathLayer, ScatterplotLayer } from '@deck.gl/layers';
 import { latLngToCell } from 'h3-js';
@@ -83,7 +83,8 @@ export default function OpsMap() {
   const [windowMinutes, setWindowMinutes] = useState(60);
   const trips = useRecentTrips(windowMinutes);
   const { stats, error: statsError } = useOpsStats();
-  const [replayID, setReplayID] = useState<string | null>(null);
+  // ?replay=<tripID> opens straight into a replay, so one can be linked to.
+  const [replayID, setReplayID] = useState<string | null>(() => new URLSearchParams(window.location.search).get('replay'));
   const replay = useReplay(replayID);
 
   const demand = useMemo(() => demandByCell(trips), [trips]);
@@ -212,7 +213,11 @@ export default function OpsMap() {
           return null;
         }}
       >
-        <Map mapStyle={MAP_STYLE} />
+        {/* Bottom left: the panel covers the right side, and the map data's
+            licence needs the attribution visible. */}
+        <Map mapStyle={MAP_STYLE} attributionControl={false}>
+          <AttributionControl position="bottom-left" compact={false} />
+        </Map>
       </DeckGL>
 
       <aside className="absolute right-3 top-3 bottom-3 w-[340px] flex flex-col gap-3 overflow-hidden">
