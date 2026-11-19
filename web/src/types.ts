@@ -73,3 +73,25 @@ export interface Driver {
     profilePicture: string;
     carPlate: string;
 }
+
+// A trip as the ops map sees it (GET /ops/trips).
+export interface OpsTrip {
+    id: string;
+    riderID: string;
+    packageSlug: CarPackageSlug;
+    pickup: Coordinate | null;
+    route: Coordinate[] | null;
+    status: "requested" | "assigned" | "no_drivers";
+    driverID?: string;
+    requestedAt: string;
+    assignedAt?: string;
+}
+
+// One reported position, as it was produced to Kafka.
+export interface DriverPosition {
+    driverID: string;
+    packageSlug: CarPackageSlug;
+    latitude: number;
+    longitude: number;
+    at: string;
+}

@@ -9,7 +9,7 @@ import { MapClickHandler } from './MapClickHandler';
 import { Button } from './ui/button';
 import { RouteFare, RequestRideProps, TripPreview, HTTPTripStartResponse } from "../types";
 import { RoutingControl } from "./RoutingControl";
-import { API_URL } from '../constants';
+import { API_URL, TILE_URL, TILE_ATTRIBUTION } from '../constants';
 import { RiderTripOverview } from './RiderTripOverview';
 import { BackendEndpoints, HTTPTripPreviewRequestPayload, HTTPTripPreviewResponse, HTTPTripStartRequestPayload } from '../contracts';
 
@@ -159,8 +159,8 @@ export default function RiderMap({ onRouteSelected }: RiderMapProps) {
                     ref={mapRef}
                 >
                     <TileLayer
-                        url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
-                        attribution="&copy; <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a> contributors &copy; <a href='https://carto.com/'>CARTO</a>"
+                        url={TILE_URL}
+                        attribution={TILE_ATTRIBUTION}
                     />
                     <Marker position={[location.latitude, location.longitude]} icon={userMarker} />
 
