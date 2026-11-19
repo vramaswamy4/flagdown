@@ -6,6 +6,8 @@ A full-stack ride-sharing app: Go microservices on Kubernetes behind a Next.js w
 
 Around that core: Prometheus metrics and a Grafana dashboard on every service, distributed tracing across the async hops, a chaos test that kills a pod mid-ride and proves the ride still completes, and CI on every push.
 
+![The ops map: 30 simulated drivers moving through San Francisco over a heatmap of ride requests](docs/images/ops-live.gif)
+
 **Contents:** [Architecture](#architecture) · [Services](#services) · [How a ride works](#how-a-ride-works) · [Driver-location pipeline](#driver-location-pipeline) · [Live map](#live-map) · [Observability](#observability) · [Chaos test](#chaos-test) · [Stack, and why](#stack-and-why) · [Decisions](#decisions) · [Running locally](#running-locally) · [Repo layout](#repo-layout) · [What I learned](#what-i-learned) · [Attribution](#attribution)
 
 ## Architecture
@@ -139,16 +141,28 @@ An operations view at `/ops` in the web app, built with MapLibre GL and deck.gl:
 
 - **Moving drivers** — positions streamed from the gateway's Kafka fan-out over WebSocket.
 - **Demand heatmap** — trip requests bucketed into H3 hexagons. Hexagons have uniform neighbour distance, which square geohash cells don't, so density reads correctly in every direction.
-- **Trip replay** — a scrubber that re-reads a trip's positions from Kafka by timestamp. This is the feature that justifies keeping locations in a log: the history is already there, nothing extra is stored for it.
+- **Trip replay** — a scrubber that re-reads a trip's positions from Kafka by timestamp. This is the feature that justifies keeping locations in a log: the history is already there, nothing extra is stored for it. Until payments end trips, a replay reads from the request to 20 minutes after assignment.
 - **Ops panel** — consumer lag, matches per minute and match latency, read from Prometheus.
 
 The rider and driver screens use Leaflet, which is plenty for one route and a handful of markers. The ops map uses MapLibre GL with deck.gl because it draws a whole fleet and a hexagon layer on the GPU.
+
+![The ops map with 30 drivers, demand hexagons and the ops panel](docs/images/ops-map.png)
+
+![Replaying a trip: the driver's trail read back from Kafka, over the planned route](docs/images/ops-replay.png)
+
+The rider's screen, with the drivers within 5 km:
+
+![The rider map with nearby drivers](docs/images/rider-map.png)
 
 ## Observability
 
 - **Metrics:** every service exposes `/metrics`. Beyond the Go runtime defaults I record request rate, error rate and duration per gRPC method and HTTP route, messages published/consumed/dead-lettered per routing key, match latency (trip created → driver offered) as a histogram, and Kafka consumer lag for the location consumer.
 - **Dashboard:** one Grafana dashboard, provisioned from a JSON file in the repo so it comes up with the cluster: traffic and errors per service, match latency percentiles, consumer lag, queue depth.
 - **Tracing:** OpenTelemetry spans exported to Jaeger. Trace context travels through gRPC metadata *and* through RabbitMQ message headers, so one trace follows a ride from the rider's HTTP request through the async hops to the payment event. Without the header propagation, every trace would stop at the first queue. The driver's answer is the one hop with no headers at all: it comes back over a WebSocket. The gateway that delivered the offer is the one holding that driver's socket, so it keeps the offer's trace context and continues it when the answer arrives.
+
+![The Grafana dashboard during a simulator run](docs/images/grafana.png)
+
+![One ride as one Jaeger trace: 14 spans across three services, with the driver's accept 1.7 s in](docs/images/jaeger-ride-trace.png)
 
 ## Chaos test
 
