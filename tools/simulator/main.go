@@ -39,6 +39,7 @@ var (
 	every     = flag.Duration("every", 5*time.Second, "how often each driver reports its position")
 	acceptP   = flag.Float64("accept", 0.8, "probability a driver accepts an offer")
 	pkgs      = flag.String("packages", "sedan,sedan,sedan,suv,van,luxury", "packages to draw drivers from; repeat one to weight it")
+	ridesPM   = flag.Float64("rides", 4, "ride requests per minute from simulated riders; 0 for none")
 	baseSpeed = 30 / 3.6 // meters per second
 )
 
@@ -77,6 +78,9 @@ func main() {
 	log.Printf("%d drivers on the road around %v; Ctrl-C to stop", *count, c)
 
 	go reportStats(ctx)
+	if *ridesPM > 0 {
+		go requestRides(ctx, run, c, packages)
+	}
 	wg.Wait()
 	log.Printf("all drivers offline")
 }
@@ -86,6 +90,7 @@ var routeLimiter = time.NewTicker(time.Second).C
 
 var stats struct {
 	online, onTrip, offers, accepted, declined atomic.Int64
+	requested, requestFailed                   atomic.Int64
 }
 
 func reportStats(ctx context.Context) {
@@ -96,8 +101,9 @@ func reportStats(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			log.Printf("online %d, on a trip %d; offers %d (accepted %d, declined %d)",
-				stats.online.Load(), stats.onTrip.Load(), stats.offers.Load(), stats.accepted.Load(), stats.declined.Load())
+			log.Printf("online %d, on a trip %d; rides requested %d (%d failed); offers %d (accepted %d, declined %d)",
+				stats.online.Load(), stats.onTrip.Load(), stats.requested.Load(), stats.requestFailed.Load(),
+				stats.offers.Load(), stats.accepted.Load(), stats.declined.Load())
 		}
 	}
 }
@@ -361,7 +367,7 @@ func randomPointNear(c point, radius float64) point {
 	r := radius * math.Sqrt(rand.Float64())
 	theta := rand.Float64() * 2 * math.Pi
 	dLat := r * math.Cos(theta) / 111320
-	dLon := r * math.Sin(theta) / (111320 * math.Cos(c.Latitude*math.Pi/180))
+	dLon := r * math.Sin(theta) / (111320 * cosDeg(c.Latitude))
 	return point{c.Latitude + dLat, c.Longitude + dLon}
 }
 
@@ -371,3 +377,5 @@ func sleep(ctx context.Context, d time.Duration) {
 	case <-time.After(d):
 	}
 }
+
+func cosDeg(deg float64) float64 { return math.Cos(deg * math.Pi / 180) }
