@@ -1,53 +1,26 @@
 # trip service
 
-This service handles all trip-related operations in the system.
+Owns the ride: route preview, fares, trip creation, offers and their timeouts, and driver assignment. It is the only service that writes a trip.
 
-## Architecture
-
-The service follows Clean Architecture principles with the following structure:
+## Layout
 
 ```
 services/trip-service/
-├── cmd/                    # Application entry points
-│   └── main.go            # Main application setup
-├── internal/              # Private application code
-│   ├── domain/           # Business domain models and interfaces
-│   ├── service/          # Business logic implementation
-│   │   └── service.go    # Service implementations
-│   └── infrastructure/   # External dependencies implementations (abstractions)
-│       ├── events/       # Event handling (RabbitMQ)
-│       ├── grpc/         # gRPC server handlers
-│       └── repository/   # Data persistence
-├── pkg/                  # Public packages
-│   └── types/           # Shared types and models
-└── README.md            # This file
+├── cmd/main.go                  wiring: config, MongoDB or in-memory repository, gRPC server, consumers
+├── internal/
+│   ├── domain/                  TripModel and RideFare, the lifecycle as methods on TripModel, the
+│   │                            TripRepository interface, typed errors
+│   ├── service/                 business logic against those interfaces: preview and fares
+│   │                            (OSRM), create, accept / decline, the offer-timeout sweep
+│   ├── grpc/                    PreviewTrip and CreateTrip handlers; maps domain errors to codes
+│   └── infrastructure/
+│       ├── events/              RabbitMQ publisher and the driver_trip_response consumer
+│       └── repository/          in-memory and MongoDB repositories, one contract test suite
+└── pkg/types/                   OSRM response types
 ```
 
-### Layer Responsibilities
+## Why it is split this way
 
-1. **Domain Layer** (`internal/domain/`)
-   - Contains business domain interfaces
-   - Defines contracts for repositories and services
-   - Pure business logic, no implementation details
-
-2. **Service Layer** (`internal/service/`)
-   - Implements business logic
-   - Uses repository interfaces
-   - Coordinates between different parts of the system
-
-3. **Infrastructure Layer** (`internal/infrastructure/`)
-   - `repository/`: Implements data persistence
-   - `events/`: Handles event publishing and consuming
-   - `grpc/`: Handles gRPC communication
-
-4. **Public Types** (`pkg/types/`)
-   - Contains shared types and models
-   - Can be imported by other services
-
-## Key Benefits
-
-1. **Dependency Inversion**: Services depend on interfaces, not implementations
-2. **Separation of Concerns**: Each layer has a specific responsibility
-3. **Testability**: Easy to mock dependencies for testing
-4. **Maintainability**: Clear boundaries between components
-5. **Flexibility**: Easy to swap implementations without affecting business logic
+- `domain` defines the interfaces it needs, and the outer packages satisfy them. `service` never imports MongoDB, RabbitMQ or gRPC, so it is tested with the in-memory repository and a fake publisher.
+- `cmd/main.go` picks the repository: MongoDB when `MONGODB_URI` is set, in-memory otherwise. Both pass the same contract suite (`repository/contract_test.go`), so the in-memory one is a faithful stand-in in every other test.
+- Trip updates go through `UpdateTrip(id, change)`, which applies a pure change function atomically. MongoDB does it with a `version` field and retries on conflict, which is what makes redelivered messages harmless.
