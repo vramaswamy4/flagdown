@@ -114,6 +114,9 @@ func runContract(t *testing.T, newRepo func(*testing.T) domain.TripRepository) {
 			func(t *domain.TripModel) error { return t.Decline("ana") },
 			func(t *domain.TripModel) error { return t.RecordOffer("ben", at) },
 			func(t *domain.TripModel) error { return t.Accept(&pb.TripDriver{Id: "ben", Name: "Ben Okafor"}) },
+			func(t *domain.TripModel) error {
+				return t.Complete(domain.PaymentModel{SessionID: "cs_1", AmountCents: 1606, Currency: "usd", PaidAt: at})
+			},
 		}
 		for i, step := range steps {
 			if _, err := repo.UpdateTrip(ctx, id, step); err != nil {
@@ -122,9 +125,12 @@ func runContract(t *testing.T, newRepo func(*testing.T) domain.TripRepository) {
 		}
 
 		got := read(t, repo, id)
-		if got.Status != domain.StatusDriverAssigned || got.Driver.GetName() != "Ben Okafor" ||
+		if got.Status != domain.StatusCompleted || got.Driver.GetName() != "Ben Okafor" ||
 			len(got.DeclinedDriverIDs) != 1 || got.DeclinedDriverIDs[0] != "ana" || got.RideFare.PackageSlug != "sedan" {
 			t.Errorf("stored trip = %+v", got)
+		}
+		if p := got.Payment; p == nil || p.SessionID != "cs_1" || p.AmountCents != 1606 || p.Currency != "usd" || !p.PaidAt.Equal(at) {
+			t.Errorf("stored payment = %+v", got.Payment)
 		}
 	})
 

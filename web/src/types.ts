@@ -81,7 +81,7 @@ export interface OpsTrip {
     packageSlug: CarPackageSlug;
     pickup: Coordinate | null;
     route: Coordinate[] | null;
-    status: "requested" | "assigned" | "no_drivers";
+    status: "requested" | "assigned" | "no_drivers" | "completed";
     driverID?: string;
     requestedAt: string;
     assignedAt?: string;

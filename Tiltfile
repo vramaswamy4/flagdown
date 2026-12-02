@@ -3,8 +3,16 @@ load('ext://restart_process', 'docker_build_with_restart')
 
 ### K8s Config ###
 
-# Uncomment to use secrets
-# k8s_yaml('./infra/development/k8s/secrets.yaml')
+# Stripe test keys live in the gitignored secrets.yaml (copy
+# secrets.example.yaml). Without it everything but payments runs: the payment
+# service and the webhook listener are left out, and the gateway's webhook
+# answers 503.
+secrets_file = './infra/development/k8s/secrets.yaml'
+has_stripe = os.path.exists(secrets_file)
+if has_stripe:
+  k8s_yaml(secrets_file)
+else:
+  print('No %s: payments are off. Copy secrets.example.yaml next to it and add Stripe test keys.' % secrets_file)
 
 k8s_yaml('./infra/development/k8s/app-config.yaml')
 
@@ -172,6 +180,46 @@ k8s_yaml('./infra/development/k8s/location-consumer-deployment.yaml')
 k8s_resource('location-consumer', resource_deps=['location-consumer-compile'], labels="services")
 
 ### End of Location Consumer ###
+### Payment Service ###
+
+if has_stripe:
+  payment_compile_cmd = 'CGO_ENABLED=0 GOOS=linux go build -o build/payment-service ./services/payment-service/cmd'
+
+  local_resource(
+    'payment-service-compile',
+    payment_compile_cmd,
+    deps=['./services/payment-service', './shared'], labels="compiles")
+
+  docker_build_with_restart(
+    'flagdown/payment-service',
+    '.',
+    entrypoint=['/app/build/payment-service'],
+    dockerfile='./infra/development/docker/payment-service.Dockerfile',
+    only=[
+      './build/payment-service',
+      './shared',
+    ],
+    live_update=[
+      sync('./build', '/app/build'),
+      sync('./shared', '/app/shared'),
+    ],
+  )
+
+  k8s_yaml('./infra/development/k8s/payment-service-deployment.yaml')
+  k8s_resource('payment-service', resource_deps=['payment-service-compile'], labels="services")
+
+  # Stripe can't reach localhost, so the Stripe CLI receives the account's
+  # events and forwards them to the gateway's webhook, signed with the same
+  # whsec_ secret every time. The key goes in through the environment, so it
+  # isn't shown in Tilt's UI.
+  stripe_key = read_yaml(secrets_file)['stringData']['STRIPE_SECRET_KEY']
+  local_resource(
+    'stripe-listen',
+    serve_cmd='stripe listen --forward-to localhost:8081/webhooks/stripe --events checkout.session.completed,checkout.session.async_payment_succeeded',
+    serve_env={'STRIPE_API_KEY': stripe_key},
+    resource_deps=['api-gateway'], labels="services")
+
+### End of Payment Service ###
 ### Web Frontend ###
 
 docker_build(

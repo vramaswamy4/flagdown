@@ -117,6 +117,79 @@ func TestAcceptRecoversFromAFailedAnnouncement(t *testing.T) {
 	}
 }
 
+func assignedToAna(t *testing.T) (*service, *fakePublisher, *time.Time, string) {
+	t.Helper()
+	svc, events, now, id := newLifecycle(t)
+	_ = svc.RecordOffer(ctx, id, "ana")
+	if _, err := svc.AcceptOffer(ctx, id, ana); err != nil {
+		t.Fatal(err)
+	}
+	return svc, events, now, id
+}
+
+func TestPaymentCompletesTrip(t *testing.T) {
+	svc, events, now, id := assignedToAna(t)
+
+	trip, err := svc.CompletePayment(ctx, id, domain.PaymentModel{SessionID: "cs_1", AmountCents: 1606, Currency: "usd"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trip.Status != domain.StatusCompleted || trip.Payment.SessionID != "cs_1" || !trip.Payment.PaidAt.Equal(*now) {
+		t.Errorf("trip = %+v, payment %+v", trip, trip.Payment)
+	}
+	if len(events.completed) != 1 || events.completed[0].ToProto().GetStatus() != domain.StatusCompleted {
+		t.Errorf("completed events = %v, want one", events.completed)
+	}
+}
+
+// Stripe retries a webhook until it gets a 2xx, and RabbitMQ redelivers: the
+// same payment can arrive twice. It's announced again; a different session
+// for the same trip is not.
+func TestRepeatedPaymentIsAnnouncedAgain(t *testing.T) {
+	svc, events, _, id := assignedToAna(t)
+	paid := domain.PaymentModel{SessionID: "cs_1", AmountCents: 1606, Currency: "usd"}
+
+	if _, err := svc.CompletePayment(ctx, id, paid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CompletePayment(ctx, id, paid); err != nil {
+		t.Fatalf("repeated payment: %v", err)
+	}
+	if len(events.completed) != 2 {
+		t.Errorf("%d announcements, want 2", len(events.completed))
+	}
+	if _, err := svc.CompletePayment(ctx, id, domain.PaymentModel{SessionID: "cs_other"}); !errors.Is(err, domain.ErrStaleTransition) {
+		t.Errorf("other session: got %v, want ErrStaleTransition", err)
+	}
+}
+
+func TestPaymentRecoversFromAFailedAnnouncement(t *testing.T) {
+	svc, events, _, id := assignedToAna(t)
+	paid := domain.PaymentModel{SessionID: "cs_1", AmountCents: 1606, Currency: "usd"}
+
+	events.err = errors.New("broker unavailable")
+	if _, err := svc.CompletePayment(ctx, id, paid); err == nil {
+		t.Fatal("want the publish error, so the message is retried")
+	}
+	events.err = nil
+	if _, err := svc.CompletePayment(ctx, id, paid); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if len(events.completed) != 1 {
+		t.Errorf("rider told %d times after the retry, want 1", len(events.completed))
+	}
+}
+
+func TestPaymentBeforeAssignmentIsStale(t *testing.T) {
+	svc, events, _, id := newLifecycle(t)
+	if _, err := svc.CompletePayment(ctx, id, domain.PaymentModel{SessionID: "cs_1"}); !errors.Is(err, domain.ErrStaleTransition) {
+		t.Errorf("got %v, want ErrStaleTransition", err)
+	}
+	if len(events.completed) != 0 {
+		t.Error("an unassigned trip was announced completed")
+	}
+}
+
 func TestUnansweredOfferTimesOut(t *testing.T) {
 	svc, events, now, id := newLifecycle(t)
 	_ = svc.RecordOffer(ctx, id, "ana")

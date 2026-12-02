@@ -89,6 +89,7 @@ func gatewayWithBroker(t *testing.T, drivers *fakeDriverService) (string, *fakeB
 		&tripHandlers{trip: &fakeTripClient{t: t}},
 		&wsHandlers{driverService: drivers, conns: conns, broker: broker, positions: positions, nearby: newNearby()},
 		&opsHandlers{trips: newRecentTrips(), nearby: newNearby()},
+		&webhookHandlers{},
 	))
 	t.Cleanup(srv.Close)
 	return "ws" + strings.TrimPrefix(srv.URL, "http"), broker, conns, positions
@@ -309,6 +310,22 @@ func TestNotificationsReachTheOwnersSocket(t *testing.T) {
 	}
 	if riderMsg.Type != contracts.TripEventDriverAssigned || riderMsg.Data.Driver.Name != "Ana Torres" {
 		t.Errorf("rider got %+v", riderMsg)
+	}
+
+	// The rider reads the payment link as published.
+	session, _ := json.Marshal(contracts.PaymentSessionData{TripID: "t1", SessionID: "cs_1", URL: "https://checkout.stripe.com/c/pay/cs_1", AmountCents: 1606, Currency: "usd"})
+	_ = handler(ctx, messaging.Message{RoutingKey: contracts.PaymentEventSessionCreated, AmqpMessage: contracts.AmqpMessage{OwnerID: "rider-1", Data: session}})
+
+	var payMsg struct {
+		Type string                       `json:"type"`
+		Data contracts.PaymentSessionData `json:"data"`
+	}
+	_ = rider.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if err := rider.ReadJSON(&payMsg); err != nil {
+		t.Fatal(err)
+	}
+	if payMsg.Type != contracts.PaymentEventSessionCreated || payMsg.Data.URL == "" || payMsg.Data.AmountCents != 1606 {
+		t.Errorf("rider got %+v", payMsg)
 	}
 
 	// The driver reads data.trip on an offer.

@@ -28,7 +28,8 @@ import (
 const (
 	maxRecentTrips = 1000
 	// How long after assignment a replay reads: the simulator's trips take a
-	// few minutes, and nothing ends a trip yet to give a real end time.
+	// few minutes. Payment completes a trip right after assignment, before any
+	// driving, so there's no drop-off time to end the replay at.
 	replayWindow = 20 * time.Minute
 )
 
@@ -39,7 +40,7 @@ type opsTrip struct {
 	PackageSlug string       `json:"packageSlug"`
 	Pickup      *coordinate  `json:"pickup"`
 	Route       []coordinate `json:"route"`
-	Status      string       `json:"status"` // requested, assigned, no_drivers
+	Status      string       `json:"status"` // requested, assigned, no_drivers, completed
 	DriverID    string       `json:"driverID,omitempty"`
 	RequestedAt time.Time    `json:"requestedAt"`
 	AssignedAt  *time.Time   `json:"assignedAt,omitempty"`
@@ -59,7 +60,7 @@ func newRecentTrips() *recentTrips {
 // notification to the rider matters more than the ops view.
 func (rt *recentTrips) record(_ context.Context, msg messaging.Message) error {
 	switch msg.RoutingKey {
-	case contracts.TripEventCreated, contracts.TripEventDriverAssigned, contracts.TripEventNoDriversFound:
+	case contracts.TripEventCreated, contracts.TripEventDriverAssigned, contracts.TripEventNoDriversFound, contracts.TripEventCompleted:
 	default:
 		return nil
 	}
@@ -99,6 +100,8 @@ func (rt *recentTrips) record(_ context.Context, msg messaging.Message) error {
 		t.AssignedAt = &at
 	case contracts.TripEventNoDriversFound:
 		t.Status = "no_drivers"
+	case contracts.TripEventCompleted:
+		t.Status = "completed"
 	}
 	return nil
 }

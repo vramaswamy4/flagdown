@@ -18,6 +18,7 @@ type Lifecycle interface {
 	AcceptOffer(ctx context.Context, tripID string, driver *pb.TripDriver) (*domain.TripModel, error)
 	DeclineOffer(ctx context.Context, tripID, driverID string) error
 	MarkNoDriversFound(ctx context.Context, tripID string) error
+	CompletePayment(ctx context.Context, tripID string, payment domain.PaymentModel) (*domain.TripModel, error)
 }
 
 type Consumer struct {
@@ -29,9 +30,19 @@ func NewConsumer(broker *messaging.Broker, trips Lifecycle) *Consumer {
 	return &Consumer{broker: broker, trips: trips}
 }
 
-// Run consumes driver_trip_response until ctx is done.
+// Run consumes driver_trip_response and trip_payments until ctx is done or
+// either consumer fails.
 func (c *Consumer) Run(ctx context.Context) error {
-	return c.broker.Consume(ctx, messaging.DriverTripResponseQueue, c.handle)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	errs := make(chan error, 2)
+	for _, queue := range []string{messaging.DriverTripResponseQueue, messaging.TripPaymentsQueue} {
+		go func() { errs <- c.broker.Consume(ctx, queue, c.handle) }()
+	}
+	err := <-errs
+	cancel()
+	<-errs
+	return err
 }
 
 func (c *Consumer) handle(ctx context.Context, msg messaging.Message) error {
@@ -74,8 +85,21 @@ func (c *Consumer) apply(ctx context.Context, msg messaging.Message) error {
 		}
 		return c.trips.MarkNoDriversFound(ctx, data.Trip.GetId())
 
+	case contracts.PaymentEventSuccess:
+		var data contracts.PaymentSuccessData
+		if err := json.Unmarshal(msg.Data, &data); err != nil || data.TripID == "" || data.SessionID == "" {
+			return fmt.Errorf("malformed payment event: %s", msg.Data)
+		}
+		trip, err := c.trips.CompletePayment(ctx, data.TripID, domain.PaymentModel{
+			SessionID: data.SessionID, AmountCents: data.AmountCents, Currency: data.Currency,
+		})
+		if err == nil {
+			log.Printf("trip %s: paid %d %s, completed", trip.ID.Hex(), data.AmountCents, data.Currency)
+		}
+		return err
+
 	default:
-		log.Printf("unexpected routing key %q on %s", msg.RoutingKey, messaging.DriverTripResponseQueue)
+		log.Printf("unexpected routing key %q", msg.RoutingKey)
 		return nil
 	}
 }

@@ -12,8 +12,8 @@ import (
 
 // fakePublisher records events per routing key.
 type fakePublisher struct {
-	created, assigned, notInterested []*domain.TripModel
-	err                              error
+	created, assigned, notInterested, completed []*domain.TripModel
+	err                                         error
 }
 
 func (f *fakePublisher) TripCreated(ctx context.Context, trip *domain.TripModel) error {
@@ -32,6 +32,14 @@ func (f *fakePublisher) DriverAssigned(ctx context.Context, trip *domain.TripMod
 func (f *fakePublisher) DriverNotInterested(ctx context.Context, trip *domain.TripModel) error {
 	f.notInterested = append(f.notInterested, trip)
 	return f.err
+}
+
+func (f *fakePublisher) TripCompleted(ctx context.Context, trip *domain.TripModel) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.completed = append(f.completed, trip)
+	return nil
 }
 
 func sedanFare() *domain.RideFareModel {

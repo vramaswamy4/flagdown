@@ -2,7 +2,7 @@ import { RouteFare, TripPreview, Driver } from "../types"
 import { DriverList } from "./DriversList"
 import { Card } from "./ui/card"
 import { Button } from "./ui/button"
-import { convertMetersToKilometers, convertSecondsToMinutes } from "../utils/math"
+import { convertMetersToKilometers, convertSecondsToMinutes, formatMoney } from "../utils/math"
 import { Skeleton } from "./ui/skeleton"
 import { TripOverviewCard } from "./TripOverviewCard"
 import { StripePaymentButton } from "./StripePaymentButton"
@@ -38,15 +38,16 @@ export const RiderTripOverview = ({
   if (status === TripEvents.PaymentSessionCreated && paymentSession) {
     return (
       <TripOverviewCard
-        title="Payment Required"
-        description="Please complete the payment to confirm your trip"
+        title="Driver assigned: pay for your ride"
+        description="Checkout opens in a new tab. This page updates once Stripe confirms the payment."
       >
         <div className="flex flex-col gap-4">
           <DriverCard driver={assignedDriver} />
 
           <div className="text-sm text-gray-500">
-            <p>Amount: {paymentSession.amount} {paymentSession.currency}</p>
+            <p>Fare: {formatMoney(paymentSession.amountCents, paymentSession.currency)}</p>
             <p>Trip ID: {paymentSession.tripID}</p>
+            <p>Test mode: pay with card 4242 4242 4242 4242, any future date and CVC.</p>
           </div>
           <StripePaymentButton paymentSession={paymentSession} />
         </div>
@@ -71,10 +72,10 @@ export const RiderTripOverview = ({
     return (
       <TripOverviewCard
         title="Driver assigned!"
-        description="Your driver is on the way, waiting for payment confirmation to show..."
+        description="Opening a payment page for your fare..."
       >
         <div className="flex flex-col space-y-3 justify-center items-center mb-4">
-          {/* <p>Driver: {trip.id}</p> */}
+          <DriverCard driver={assignedDriver} />
         </div>
         <Button variant="destructive" className="w-full" onClick={onCancel}>
           Cancel current trip
@@ -86,8 +87,10 @@ export const RiderTripOverview = ({
   if (status === TripEvents.Completed) {
     return (
       <TripOverviewCard
-        title="Trip completed!"
-        description="Your trip is completed, thank you for using our service!"
+        title="Paid: trip completed"
+        description={paymentSession
+          ? `Stripe confirmed your payment of ${formatMoney(paymentSession.amountCents, paymentSession.currency)}. Thanks for riding!`
+          : "Stripe confirmed your payment. Thanks for riding!"}
       >
         <Button variant="outline" className="w-full" onClick={onCancel}>
           Go back

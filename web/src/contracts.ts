@@ -31,6 +31,7 @@ export type ServerWsMessage =
   | DriverTripRequest
   | DriverRegisterRequest
   | TripCreatedRequest
+  | TripCompletedRequest
   | NoDriversFoundRequest;
 
 // Messages sent from the client to the server via the websocket
@@ -54,11 +55,19 @@ interface DriverTripRequest {
   data: Trip;
 }
 
+// A Stripe Checkout page for the trip's fare. The rider pays there; Stripe's
+// webhook, not the redirect back, is what completes the trip.
 export interface PaymentEventSessionCreatedData {
   tripID: string;
   sessionID: string;
-  amount: number;
+  url: string;
+  amountCents: number;
   currency: string;
+}
+
+interface TripCompletedRequest {
+  type: TripEvents.Completed;
+  data: Trip;
 }
 
 interface PaymentSessionCreatedRequest {

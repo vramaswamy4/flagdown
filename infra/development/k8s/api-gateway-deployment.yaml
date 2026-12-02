@@ -21,6 +21,15 @@ spec:
           envFrom:
             - configMapRef:
                 name: app-config
+          env:
+            # Verifies Stripe's webhook deliveries. Optional: without
+            # secrets.yaml the gateway runs and the webhook answers 503.
+            - name: STRIPE_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: stripe-secrets
+                  key: STRIPE_WEBHOOK_SECRET
+                  optional: true
           ports:
             - containerPort: 8081
           readinessProbe:

@@ -17,7 +17,9 @@ var notificationKeys = []string{
 	contracts.TripEventCreated,
 	contracts.TripEventDriverAssigned,
 	contracts.TripEventNoDriversFound,
+	contracts.TripEventCompleted,
 	contracts.DriverCmdTripRequest,
+	contracts.PaymentEventSessionCreated,
 }
 
 // notify forwards one broker message to its owner's socket, in the shape the
@@ -57,10 +59,10 @@ func offeredTripID(msg messaging.Message) string {
 
 // socketPayload picks what the web app expects for each message type. Trip
 // events carry {"trip": ...} on the broker, but the rider screen reads the
-// trip itself (data.driver on driver_assigned). An offer is passed through
-// whole; the driver screen reads data.trip.
+// trip itself (data.driver on driver_assigned). An offer and a payment
+// session are passed through whole; the driver screen reads data.trip.
 func socketPayload(msg messaging.Message) (any, error) {
-	if msg.RoutingKey == contracts.DriverCmdTripRequest {
+	if msg.RoutingKey == contracts.DriverCmdTripRequest || msg.RoutingKey == contracts.PaymentEventSessionCreated {
 		return msg.Data, nil
 	}
 	var event contracts.TripEventData

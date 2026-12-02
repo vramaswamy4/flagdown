@@ -1,6 +1,6 @@
 module flagdown
 
-go 1.23.0
+go 1.24
 
 require (
 	google.golang.org/grpc v1.69.4
@@ -30,6 +30,8 @@ require (
 	github.com/prometheus/client_model v0.6.1 // indirect
 	github.com/prometheus/common v0.55.0 // indirect
 	github.com/prometheus/procfs v0.15.1 // indirect
+	github.com/shopspring/decimal v1.5.0 // indirect
+	github.com/stripe/stripe-go/v87 v87.2.0 // indirect
 	github.com/xdg-go/pbkdf2 v1.0.0 // indirect
 	github.com/xdg-go/scram v1.1.2 // indirect
 	github.com/xdg-go/stringprep v1.0.4 // indirect

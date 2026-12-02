@@ -24,6 +24,8 @@ var (
 	httpAddr     = env.GetString("HTTP_ADDR", ":8081")
 	rabbitmqURI  = env.GetString("RABBITMQ_URI", "amqp://flagdown:flagdown@localhost:5672/")
 	kafkaBrokers = env.GetString("KAFKA_BROKERS", "localhost:29092")
+	// Signs Stripe's webhook deliveries; from the gitignored secrets.yaml.
+	stripeWebhookSecret = env.GetString("STRIPE_WEBHOOK_SECRET", "")
 )
 
 func main() {
@@ -113,6 +115,7 @@ func main() {
 			&tripHandlers{trip: tripClient.Client},
 			&wsHandlers{driverService: driverClient.Client, conns: conns, broker: broker, positions: &kafkaPositions{cl: positions}, nearby: near},
 			&opsHandlers{trips: trips, nearby: near, replayer: &kafkaReplayer{brokers: kafkaBrokers, admin: positions, topic: contracts.DriverLocationsTopic}},
+			&webhookHandlers{secret: stripeWebhookSecret, broker: broker},
 		),
 	}
 

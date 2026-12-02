@@ -88,7 +88,7 @@ func TestAReplacedRiderSocketKeepsItsLocation(t *testing.T) {
 
 func TestRiderSocketIsSentNearbyDrivers(t *testing.T) {
 	n := newNearby()
-	srv := httptest.NewServer(routes(&tripHandlers{}, &wsHandlers{conns: newConnections(), nearby: n}, &opsHandlers{trips: newRecentTrips(), nearby: n}))
+	srv := httptest.NewServer(routes(&tripHandlers{}, &wsHandlers{conns: newConnections(), nearby: n}, &opsHandlers{trips: newRecentTrips(), nearby: n}, &webhookHandlers{}))
 	t.Cleanup(srv.Close)
 
 	rider, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws/riders?userID=r1", nil)

@@ -61,6 +61,30 @@ func (s *service) DeclineOffer(ctx context.Context, tripID, driverID string) err
 	return nil
 }
 
+// CompletePayment records a paid Checkout session and ends the trip, then tells
+// the rider. Like AcceptOffer, a payment already recorded for this same session
+// counts as done and is announced again, in case the first announcement failed.
+func (s *service) CompletePayment(ctx context.Context, tripID string, payment domain.PaymentModel) (*domain.TripModel, error) {
+	payment.PaidAt = s.now()
+	trip, err := s.repo.UpdateTrip(ctx, tripID, func(t *domain.TripModel) error {
+		return t.Complete(payment)
+	})
+	if errors.Is(err, domain.ErrStaleTransition) {
+		current, getErr := s.repo.GetTrip(ctx, tripID)
+		if getErr != nil || current.Status != domain.StatusCompleted || current.Payment.SessionID != payment.SessionID {
+			return nil, err
+		}
+		trip, err = current, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := s.events.TripCompleted(ctx, trip); err != nil {
+		return nil, fmt.Errorf("announce completed trip %s: %w", tripID, err)
+	}
+	return trip, nil
+}
+
 func (s *service) MarkNoDriversFound(ctx context.Context, tripID string) error {
 	_, err := s.repo.UpdateTrip(ctx, tripID, func(t *domain.TripModel) error {
 		return t.MarkNoDriversFound()

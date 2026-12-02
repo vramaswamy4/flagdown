@@ -35,6 +35,25 @@ type DriverTripResponseData struct {
 	Driver  *pb.TripDriver `json:"driver"`
 }
 
+// PaymentSessionData is the payload of payment.event.session_created: the
+// Stripe Checkout page the rider pays on. The message's owner is the rider.
+type PaymentSessionData struct {
+	TripID      string `json:"tripID"`
+	SessionID   string `json:"sessionID"`
+	URL         string `json:"url"`
+	AmountCents int64  `json:"amountCents"`
+	Currency    string `json:"currency"`
+}
+
+// PaymentSuccessData is the payload of payment.event.success, published when
+// Stripe's webhook reports a Checkout session paid. The owner is the rider.
+type PaymentSuccessData struct {
+	TripID      string `json:"tripID"`
+	SessionID   string `json:"sessionID"`
+	AmountCents int64  `json:"amountCents"`
+	Currency    string `json:"currency"`
+}
+
 // Routing keys - using consistent event/command patterns
 const (
 	// Trip events (trip.event.*)
@@ -42,6 +61,7 @@ const (
 	TripEventDriverAssigned      = "trip.event.driver_assigned"
 	TripEventNoDriversFound      = "trip.event.no_drivers_found"
 	TripEventDriverNotInterested = "trip.event.driver_not_interested"
+	TripEventCompleted           = "trip.event.completed"
 
 	// Driver commands (driver.cmd.*)
 	DriverCmdTripRequest = "driver.cmd.trip_request"
@@ -53,9 +73,4 @@ const (
 	// Payment events (payment.event.*)
 	PaymentEventSessionCreated = "payment.event.session_created"
 	PaymentEventSuccess        = "payment.event.success"
-	PaymentEventFailed         = "payment.event.failed"
-	PaymentEventCancelled      = "payment.event.cancelled"
-
-	// Payment commands (payment.cmd.*)
-	PaymentCmdCreateSession = "payment.cmd.create_session"
 )

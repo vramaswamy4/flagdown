@@ -14,6 +14,8 @@ const TripExchange = "trip"
 const (
 	FindAvailableDriversQueue = "find_available_drivers"
 	DriverTripResponseQueue   = "driver_trip_response"
+	PaymentSessionsQueue      = "payment_sessions"
+	TripPaymentsQueue         = "trip_payments"
 
 	// DeadLetterExchange receives every message a work queue rejects for good,
 	// and routes them all to DeadLetterQueue, where they wait to be inspected
@@ -38,6 +40,10 @@ var workQueues = map[string][]string{
 		contracts.DriverCmdTripRequest, contracts.DriverCmdTripAccept, contracts.DriverCmdTripDecline,
 		contracts.TripEventNoDriversFound,
 	},
+	// The payment service opens a Checkout session once a driver is assigned.
+	PaymentSessionsQueue: {contracts.TripEventDriverAssigned},
+	// The trip service completes a trip once Stripe reports it paid.
+	TripPaymentsQueue: {contracts.PaymentEventSuccess},
 }
 
 func declareTopology(ch *amqp.Channel) error {

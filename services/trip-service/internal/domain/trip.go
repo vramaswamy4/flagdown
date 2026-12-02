@@ -15,15 +15,19 @@ import (
 
 // A trip's lifecycle. The trip service is the only place it changes:
 //
-//	pending ──offer──▶ offered ──accept──▶ driver_assigned
+//	pending ──offer──▶ offered ──accept──▶ driver_assigned ──paid──▶ completed
 //	   ▲                  │
 //	   └─decline/timeout──┘
 //	pending ──no drivers left──▶ no_drivers_found
+//
+// There is no in-ride phase: the rider pays once a driver is assigned, and
+// that payment is the trip's last step.
 const (
 	StatusPending        = "pending" // looking for a driver
 	StatusOffered        = "offered" // waiting for one driver's answer
 	StatusDriverAssigned = "driver_assigned"
 	StatusNoDriversFound = "no_drivers_found"
+	StatusCompleted      = "completed" // paid
 )
 
 // ErrStaleTransition means a message no longer applies to the trip: an answer
@@ -42,6 +46,17 @@ type TripModel struct {
 	OfferedDriverID   string    `bson:"offeredDriverID,omitempty"`
 	OfferedAt         time.Time `bson:"offeredAt"`
 	DeclinedDriverIDs []string  `bson:"declinedDriverIDs,omitempty"`
+
+	Payment *PaymentModel `bson:"payment,omitempty"`
+}
+
+// PaymentModel is the Stripe payment that completed a trip, as Stripe's
+// webhook reported it.
+type PaymentModel struct {
+	SessionID   string    `bson:"sessionID"`
+	AmountCents int64     `bson:"amountCents"`
+	Currency    string    `bson:"currency"`
+	PaidAt      time.Time `bson:"paidAt"`
 }
 
 func (t *TripModel) RecordOffer(driverID string, at time.Time) error {
@@ -83,6 +98,17 @@ func (t *TripModel) MarkNoDriversFound() error {
 	return nil
 }
 
+// Complete records the payment and ends the trip. Only an assigned trip can be
+// paid for: Checkout sessions are opened on assignment.
+func (t *TripModel) Complete(p PaymentModel) error {
+	if t.Status != StatusDriverAssigned {
+		return fmt.Errorf("%w: payment %s while %s", ErrStaleTransition, p.SessionID, t.Status)
+	}
+	t.Status = StatusCompleted
+	t.Payment = &p
+	return nil
+}
+
 func (t *TripModel) ToProto() *pb.Trip {
 	out := &pb.Trip{
 		Id:                t.ID.Hex(),
@@ -106,6 +132,7 @@ type EventPublisher interface {
 	TripCreated(ctx context.Context, trip *TripModel) error
 	DriverAssigned(ctx context.Context, trip *TripModel) error
 	DriverNotInterested(ctx context.Context, trip *TripModel) error
+	TripCompleted(ctx context.Context, trip *TripModel) error
 }
 
 type TripRepository interface {

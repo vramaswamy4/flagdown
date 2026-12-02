@@ -198,7 +198,9 @@ export default function OpsMap() {
       : []),
   ];
 
-  const assigned = trips.filter((t) => t.status === 'assigned').length;
+  // A paid trip had a driver too, so it can be replayed like an assigned one.
+  const hasDriver = (t: { status: string }) => t.status === 'assigned' || t.status === 'completed';
+  const assigned = trips.filter(hasDriver).length;
 
   return (
     <div className="relative h-screen w-screen overflow-hidden">
@@ -312,23 +314,23 @@ export default function OpsMap() {
             </div>
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            {trips.length} requests in {demand.length} hexagons; {assigned} assigned. Pick an assigned trip to replay it.
+            {trips.length} requests in {demand.length} hexagons; {assigned} with a driver. Pick one to replay it.
           </p>
           <ul className="mt-2 flex-1 overflow-y-auto divide-y">
             {trips.map((t) => (
               <li key={t.id}>
                 <button
-                  disabled={t.status !== 'assigned'}
+                  disabled={!hasDriver(t)}
                   onClick={() => setReplayID(t.id)}
                   className={`w-full py-1.5 text-left text-xs flex justify-between gap-2 ${
-                    t.status === 'assigned' ? 'hover:bg-slate-50' : 'opacity-60 cursor-default'
+                    hasDriver(t) ? 'hover:bg-slate-50' : 'opacity-60 cursor-default'
                   } ${t.id === replayID ? 'bg-slate-100' : ''}`}
                 >
                   <span className="truncate">
                     <span className="font-medium">{t.packageSlug}</span> · {t.id.slice(-6)}
                   </span>
                   <span className="shrink-0 text-slate-500">
-                    {t.status === 'assigned' ? 'assigned' : t.status === 'no_drivers' ? 'no drivers' : 'matching'} · {ago(t.requestedAt)}
+                    {t.status === 'completed' ? 'paid' : t.status === 'assigned' ? 'assigned' : t.status === 'no_drivers' ? 'no drivers' : 'matching'} · {ago(t.requestedAt)}
                   </span>
                 </button>
               </li>

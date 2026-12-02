@@ -19,6 +19,13 @@ func offeredTo(driverID string) *TripModel {
 	return t
 }
 
+func completed() *TripModel {
+	t := offeredTo("ana")
+	_ = t.Accept(ana)
+	_ = t.Complete(PaymentModel{SessionID: "cs_1"})
+	return t
+}
+
 func TestHappyPath(t *testing.T) {
 	trip := &TripModel{Status: StatusPending}
 
@@ -33,6 +40,13 @@ func TestHappyPath(t *testing.T) {
 	}
 	if trip.Status != StatusDriverAssigned || trip.Driver != ana {
 		t.Fatalf("after accept: %+v", trip)
+	}
+	paid := PaymentModel{SessionID: "cs_1", AmountCents: 1606, Currency: "usd", PaidAt: t0}
+	if err := trip.Complete(paid); err != nil {
+		t.Fatal(err)
+	}
+	if trip.Status != StatusCompleted || trip.Payment == nil || *trip.Payment != paid {
+		t.Fatalf("after payment: %+v", trip)
 	}
 }
 
@@ -76,6 +90,9 @@ func TestStaleTransitionsChangeNothing(t *testing.T) {
 		{"second offer while one is outstanding", offeredTo("ana"), func(t *TripModel) error { return t.RecordOffer("ben", t0) }},
 		{"offer after assignment", assigned, func(t *TripModel) error { return t.RecordOffer("ben", t0) }},
 		{"no drivers found after assignment", assigned, func(t *TripModel) error { return t.MarkNoDriversFound() }},
+		{"payment before a driver accepts", offeredTo("ana"), func(t *TripModel) error { return t.Complete(PaymentModel{SessionID: "cs_1"}) }},
+		{"second payment", completed(), func(t *TripModel) error { return t.Complete(PaymentModel{SessionID: "cs_2"}) }},
+		{"offer after payment", completed(), func(t *TripModel) error { return t.RecordOffer("ben", t0) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -83,7 +100,7 @@ func TestStaleTransitionsChangeNothing(t *testing.T) {
 			if err := tt.apply(tt.trip); !errors.Is(err, ErrStaleTransition) {
 				t.Fatalf("got %v, want ErrStaleTransition", err)
 			}
-			if tt.trip.Status != before.Status || tt.trip.OfferedDriverID != before.OfferedDriverID || tt.trip.Driver != before.Driver {
+			if tt.trip.Status != before.Status || tt.trip.OfferedDriverID != before.OfferedDriverID || tt.trip.Driver != before.Driver || tt.trip.Payment != before.Payment {
 				t.Errorf("trip changed: %+v -> %+v", before, *tt.trip)
 			}
 		})

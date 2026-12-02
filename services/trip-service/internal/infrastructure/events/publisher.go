@@ -30,6 +30,10 @@ func (p *Publisher) DriverNotInterested(ctx context.Context, trip *domain.TripMo
 	return p.publish(ctx, contracts.TripEventDriverNotInterested, trip)
 }
 
+func (p *Publisher) TripCompleted(ctx context.Context, trip *domain.TripModel) error {
+	return p.publish(ctx, contracts.TripEventCompleted, trip)
+}
+
 // Every trip event is owned by the rider, so the gateway can find their socket.
 func (p *Publisher) publish(ctx context.Context, key string, trip *domain.TripModel) error {
 	data, err := json.Marshal(contracts.TripEventData{Trip: trip.ToProto()})
