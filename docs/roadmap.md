@@ -11,5 +11,5 @@
 - [x] Prometheus + Grafana, OpenTelemetry tracing to Jaeger
 - [x] Live map: moving drivers, H3 demand heatmap, trip replay
 - [x] Ops panel in the UI (lag, matches/min, p95 match latency)
-- [ ] Payments: payment service, Stripe Checkout, webhook
+- [x] Payments: payment service, Stripe Checkout, webhook
 - [ ] Deploy to a real cluster (GKE)

@@ -4,19 +4,24 @@ Everything below is declared in [`shared/messaging/topology.go`](../../shared/me
 
 ```mermaid
 flowchart LR
-  TRIP[trip-service] -->|trip.event.created<br>trip.event.driver_assigned<br>trip.event.driver_not_interested| X{{trip<br>topic exchange}}
+  TRIP[trip-service] -->|trip.event.created<br>trip.event.driver_assigned<br>trip.event.driver_not_interested<br>trip.event.completed| X{{trip<br>topic exchange}}
   DRV[driver-service] -->|driver.cmd.trip_request<br>trip.event.no_drivers_found| X
-  GW[api-gateway] -->|driver.cmd.trip_accept<br>driver.cmd.trip_decline| X
+  GW[api-gateway] -->|driver.cmd.trip_accept<br>driver.cmd.trip_decline<br>payment.event.success| X
+  PAY[payment-service] -->|payment.event.session_created| X
 
   X -->|trip.event.created<br>trip.event.driver_not_interested| Q1[(find_available_drivers)]
   X -->|driver.cmd.trip_request<br>driver.cmd.trip_accept<br>driver.cmd.trip_decline<br>trip.event.no_drivers_found| Q2[(driver_trip_response)]
-  X -->|trip.event.created<br>trip.event.driver_assigned<br>trip.event.no_drivers_found<br>driver.cmd.trip_request| Q3[(one exclusive queue<br>per gateway replica)]
+  X -->|trip.event.driver_assigned| Q4[(payment_sessions)]
+  X -->|payment.event.success| Q5[(trip_payments)]
+  X -->|trip.event.created<br>trip.event.driver_assigned<br>trip.event.no_drivers_found<br>trip.event.completed<br>driver.cmd.trip_request<br>payment.event.session_created| Q3[(one exclusive queue<br>per gateway replica)]
 
   Q1 --> DRV
   Q2 --> TRIP
+  Q5 --> TRIP
+  Q4 --> PAY
   Q3 --> GW
 
-  Q1 & Q2 -.->|rejected after retries| DLX{{trip.dlx<br>fanout}} --> DLQ[(trip.dead_letter)]
+  Q1 & Q2 & Q4 & Q5 -.->|rejected after retries| DLX{{trip.dlx<br>fanout}} --> DLQ[(trip.dead_letter)]
 ```
 
 ## Queues
@@ -25,7 +30,9 @@ flowchart LR
 |---|---|---|---|
 | `find_available_drivers` | driver-service (replicas compete) | `trip.event.created`, `trip.event.driver_not_interested` | Match when a trip is created, and again when a driver declines or lets an offer time out. |
 | `driver_trip_response` | trip-service | `driver.cmd.trip_request`, `driver.cmd.trip_accept`, `driver.cmd.trip_decline`, `trip.event.no_drivers_found` | The trip service records each offer, then the driver's answer to it. Offer and answer share one queue because RabbitMQ only orders messages within a queue, and the offer has to be processed first. |
-| server-named, exclusive | each api-gateway replica | `trip.event.created`, `trip.event.driver_assigned`, `trip.event.no_drivers_found`, `driver.cmd.trip_request` | Sockets are spread across replicas, so every replica gets every message and delivers it only if the owner's socket is on that replica. |
+| `payment_sessions` | payment-service | `trip.event.driver_assigned` | Open a Stripe Checkout session once a trip has a driver. Stripe's idempotency key (the trip ID) makes a redelivery return the same session. |
+| `trip_payments` | trip-service | `payment.event.success` | Complete the trip once the gateway has verified Stripe's webhook. A separate queue from `driver_trip_response`, because nothing orders a payment against a driver's answer. |
+| server-named, exclusive | each api-gateway replica | `trip.event.created`, `trip.event.driver_assigned`, `trip.event.no_drivers_found`, `trip.event.completed`, `driver.cmd.trip_request`, `payment.event.session_created` | Sockets are spread across replicas, so every replica gets every message and delivers it only if the owner's socket is on that replica. |
 | `trip.dead_letter` | nobody (inspected by hand) | everything `trip.dlx` receives | A message whose handler still fails after three in-process retries is parked here with RabbitMQ's `x-death` header, instead of being dropped or looping. |
 
 ## Rules every consumer follows
@@ -40,4 +47,6 @@ flowchart LR
 
 Driver positions go gateway → Kafka topic `driver.locations` (3 partitions, keyed by driver ID) → location-consumer → Redis. See the [README's pipeline section](../../README.md#driver-location-pipeline).
 
-Payment events (`payment.event.*`) are defined in the contracts, but nothing publishes or consumes them yet. They arrive with the payment service.
+## Where payments enter
+
+`payment.event.success` is the one message that starts outside Flagdown: Stripe calls `POST /webhooks/stripe` on the gateway, which checks the `Stripe-Signature` header (an HMAC of the timestamp and body with the endpoint's secret, and a timestamp no more than five minutes old) before publishing anything. If the publish fails the gateway answers 5xx and Stripe delivers the event again later. The browser's return from Checkout publishes nothing.

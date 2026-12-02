@@ -14,7 +14,7 @@ services/trip-service/
 │   │                            (OSRM), create, accept / decline, the offer-timeout sweep
 │   ├── grpc/                    PreviewTrip and CreateTrip handlers; maps domain errors to codes
 │   └── infrastructure/
-│       ├── events/              RabbitMQ publisher and the driver_trip_response consumer
+│       ├── events/              RabbitMQ publisher and the driver_trip_response and trip_payments consumers
 │       └── repository/          in-memory and MongoDB repositories, one contract test suite
 └── pkg/types/                   OSRM response types
 ```

@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/vramaswamy4/flagdown/actions/workflows/ci.yml/badge.svg)](https://github.com/vramaswamy4/flagdown/actions/workflows/ci.yml)
 
-A full-stack ride-sharing app: Go microservices on Kubernetes behind a Next.js web app for riders, drivers and operations. Riders preview a route and request a trip, the system finds the nearest available driver, and the driver accepts over a WebSocket. Payment through Stripe Checkout is the one part still being built; everything else described here runs today. Services talk gRPC when they need an answer and RabbitMQ when they don't. Driver positions flow through a separate real-time pipeline (Kafka → Redis geo index) that feeds both matching and a live operations map.
+A full-stack ride-sharing app: Go microservices on Kubernetes behind a Next.js web app for riders, drivers and operations. Riders preview a route and request a trip, the system finds the nearest available driver, and the driver accepts over a WebSocket, and the rider pays through Stripe Checkout. Services talk gRPC when they need an answer and RabbitMQ when they don't. Driver positions flow through a separate real-time pipeline (Kafka → Redis geo index) that feeds both matching and a live operations map.
 
 Around that core: Prometheus metrics and a Grafana dashboard on every service, distributed tracing across the async hops, a chaos test that kills a pod mid-ride and proves the ride still completes, and CI on every push.
 
@@ -30,9 +30,9 @@ flowchart LR
   TRIP <-->|events / commands| RMQ{{RabbitMQ}}
   DRV <--> RMQ
   GW <--> RMQ
-  PAY[Payment service, in progress] -.-> RMQ
-  PAY -.->|Checkout sessions| STRIPE[(Stripe)]
-  STRIPE -.->|webhook| GW
+  PAY[Payment service] <--> RMQ
+  PAY -->|Checkout sessions| STRIPE[(Stripe)]
+  STRIPE -->|signed webhook| GW
 
   D -.->|positions| GW
   GW -->|produce| KAFKA{{Kafka: driver.locations}}
@@ -41,11 +41,9 @@ flowchart LR
   DRV -->|GEOSEARCH| REDIS
   KAFKA -->|fan-out + replay| GW
 
-  PROM[Prometheus] -.->|scrape /metrics| GW & TRIP & DRV & LOC
+  PROM[Prometheus] -.->|scrape /metrics| GW & TRIP & DRV & LOC & PAY
   PROM --> GRAF[Grafana]
 ```
-
-The payment service and its Stripe links are the one piece not built yet.
 
 Two communication styles, used on purpose:
 
@@ -58,10 +56,10 @@ And a third path for a different shape of data: **Kafka** carries driver positio
 
 | Service | Talks to | Responsibility |
 |---|---|---|
-| **api-gateway** | trip, driver (gRPC) · RabbitMQ · Kafka · browsers (HTTP + WebSocket) | The only public entry point. Translates HTTP to gRPC, holds rider, driver and ops WebSocket connections, pushes queue events to the right socket, produces driver positions to Kafka and fans them out to map clients, and serves the ops API (recent trips, Kafka replay). |
-| **trip-service** | OSRM (HTTP) · MongoDB · RabbitMQ | Trip lifecycle: route preview, fare estimation per ride package, trip creation, offers and their 15-second timeouts, driver assignment. |
+| **api-gateway** | trip, driver (gRPC) · RabbitMQ · Kafka · browsers (HTTP + WebSocket) | The only public entry point. Translates HTTP to gRPC, holds rider, driver and ops WebSocket connections, pushes queue events to the right socket, produces driver positions to Kafka and fans them out to map clients, serves the ops API (recent trips, Kafka replay), and verifies Stripe's webhook. |
+| **trip-service** | OSRM (HTTP) · MongoDB · RabbitMQ | Trip lifecycle: route preview, fare estimation per ride package, trip creation, offers and their 15-second timeouts, driver assignment, and completion once the payment is confirmed. |
 | **driver-service** | Redis · RabbitMQ · gateway (gRPC) | Driver registration and availability. Consumes `trip.event.created`, finds the nearest available drivers, and offers the trip to them one at a time. |
-| **payment-service** | Stripe · RabbitMQ | *In progress.* Will create a Stripe Checkout session when a driver is assigned and publish payment events. |
+| **payment-service** | Stripe · RabbitMQ | Consumes `trip.event.driver_assigned`, opens a Stripe Checkout session for the trip's fare (idempotent per trip), and sends the rider the payment link. |
 | **location-consumer** | Kafka · Redis | Reads `driver.locations` and maintains the Redis geo index the driver service matches against. |
 | **web** | gateway | Next.js rider and driver UI, plus the ops map. |
 
@@ -76,6 +74,8 @@ sequenceDiagram
   participant Trip as Trip service
   participant Drv as Driver service
   participant Driver
+  participant Pay as Payment service
+  participant Stripe
 
   Rider->>GW: POST /trip/preview
   GW->>Trip: gRPC PreviewTrip
@@ -92,11 +92,18 @@ sequenceDiagram
   Driver--)GW: driver.cmd.trip_accept
   GW--)Trip: driver.cmd.trip_accept
   Trip--)Rider: trip.event.driver_assigned (via gateway WebSocket)
+  Trip--)Pay: trip.event.driver_assigned
+  Pay->>Stripe: create Checkout session (idempotency key = trip ID)
+  Pay--)Rider: payment.event.session_created (via gateway WebSocket)
+  Rider->>Stripe: pays on the hosted Checkout page
+  Stripe->>GW: POST /webhooks/stripe (signed)
+  GW--)Trip: payment.event.success
+  Trip--)Rider: trip.event.completed (via gateway WebSocket)
 ```
 
 Solid arrows are request/response; open arrows are messages on the broker. If a driver declines or doesn't answer, the driver service offers the trip to the next-nearest driver, and publishes `trip.event.no_drivers_found` when the list runs out. An offer nobody answers is declined on the driver's behalf after 15 seconds.
 
-Payment comes next: on `trip.event.driver_assigned` the payment service will open a Stripe Checkout session, and Stripe's webhook to the gateway, not the browser redirect, will mark the trip paid. That part is still being built.
+Payment is the trip's last step: there is no in-ride phase, so the rider pays once a driver is assigned. Stripe's signed webhook, not the browser coming back from Checkout, is what completes the trip: anyone can type the success URL, but only Stripe can sign an event with the endpoint's secret. The gateway checks the signature and the timestamp (so an old delivery can't be replayed), answers 5xx if it can't hand the payment on so Stripe retries, and the trip service ignores a second payment for a trip that's already complete. Checkout opens in a new tab, and the ride's own tab changes to "completed" when the webhook's event reaches its socket.
 
 **Messaging details that matter:**
 
@@ -139,7 +146,7 @@ An operations view at `/ops` in the web app, built with MapLibre GL and deck.gl:
 
 - **Moving drivers** — positions streamed from the gateway's Kafka fan-out over WebSocket.
 - **Demand heatmap** — trip requests bucketed into H3 hexagons. Hexagons have uniform neighbour distance, which square geohash cells don't, so density reads correctly in every direction.
-- **Trip replay** — a scrubber that re-reads a trip's positions from Kafka by timestamp. This is the feature that justifies keeping locations in a log: the history is already there, nothing extra is stored for it. Until payments end trips, a replay reads from the request to 20 minutes after assignment.
+- **Trip replay** — a scrubber that re-reads a trip's positions from Kafka by timestamp. This is the feature that justifies keeping locations in a log: the history is already there, nothing extra is stored for it. Payment completes a trip right after assignment, before any driving, so there's no drop-off time to stop at: a replay reads from the request to 20 minutes after assignment.
 - **Ops panel** — consumer lag, matches per minute and match latency, read from Prometheus.
 
 The rider and driver screens use Leaflet, which is plenty for one route and a handful of markers. The ops map uses MapLibre GL with deck.gl because it draws a whole fleet and a hexagon layer on the GPU.
@@ -154,9 +161,9 @@ The rider's screen, with the drivers within 5 km:
 
 ## Observability
 
-- **Metrics:** every service exposes `/metrics`. Beyond the Go runtime defaults I record request rate, error rate and duration per gRPC method and HTTP route, messages published/consumed/dead-lettered per routing key, match latency (trip created → driver offered) as a histogram, and Kafka consumer lag for the location consumer.
-- **Dashboard:** one Grafana dashboard, provisioned from a JSON file in the repo so it comes up with the cluster: traffic and errors per service, match latency percentiles, consumer lag, queue depth.
-- **Tracing:** OpenTelemetry spans exported to Jaeger. Trace context travels through gRPC metadata *and* through RabbitMQ message headers, so one trace follows a ride from the rider's HTTP request through the async hops to the driver's assignment. Without the header propagation, every trace would stop at the first queue. The driver's answer is the one hop with no headers at all: it comes back over a WebSocket. The gateway that delivered the offer is the one holding that driver's socket, so it keeps the offer's trace context and continues it when the answer arrives.
+- **Metrics:** every service exposes `/metrics`. Beyond the Go runtime defaults I record request rate, error rate and duration per gRPC method and HTTP route, messages published/consumed/dead-lettered per routing key, match latency (trip created → driver offered) as a histogram, Kafka consumer lag for the location consumer, and Checkout sessions opened and Stripe webhooks received, by result.
+- **Dashboard:** one Grafana dashboard, provisioned from a JSON file in the repo so it comes up with the cluster: traffic and errors per service, match latency percentiles, consumer lag, queue depth, and payments.
+- **Tracing:** OpenTelemetry spans exported to Jaeger. Trace context travels through gRPC metadata *and* through RabbitMQ message headers, so one trace follows a ride from the rider's HTTP request through the async hops to the driver's assignment and the payment service's call to Stripe (18 spans across four services). Stripe's webhook starts a trace of its own, since Stripe doesn't carry Flagdown's trace context. Without the header propagation, every trace would stop at the first queue. The driver's answer is the one hop with no headers at all: it comes back over a WebSocket. The gateway that delivered the offer is the one holding that driver's socket, so it keeps the offer's trace context and continues it when the answer arrives.
 
 ![The Grafana dashboard during a simulator run](docs/images/grafana.png)
 
@@ -186,7 +193,7 @@ It passes because of choices made earlier, not because of anything in the test: 
 | **Redis (geo)** | Nearest-driver index | `GEOSEARCH` answers "who is closest" in one call, and moving state out of the driver service makes it horizontally scalable. |
 | **MongoDB** | Trips and fares | A trip is one document that grows as it moves through its lifecycle (route, fare, driver, payment); no joins are needed to read it. |
 | **WebSockets** | Gateway ↔ browsers | Trip offers, assignment updates and map positions are server-initiated; polling would be slower and heavier. |
-| **Stripe Checkout** | Payments (in progress) | Hosted payment page, so card data never touches my services. A webhook is the source of truth for success, not the browser redirect. |
+| **Stripe Checkout** | Payments (test mode) | Hosted payment page, so card data never touches my services. A webhook is the source of truth for success, not the browser redirect. |
 | **OSRM** | Routing | Real road routes and durations without an API key. |
 | **Kubernetes + Tilt** | Running it all | Every service is a Deployment with its own config and probes. Tilt rebuilds and live-syncs a service's binary into its pod on save, so the local loop is seconds even with everything running in a cluster. |
 | **Prometheus, Grafana, OpenTelemetry, Jaeger** | Metrics and tracing | Pull-based metrics suit short-lived pods; traces answer "where did this ride spend its time" across async hops. |
@@ -199,12 +206,12 @@ The choices that shaped the system, with what each was chosen over:
 
 - **Two brokers, not one.** Commands and events are low-volume, routed work items where each message should be handled once and then disappear. Locations are a high-volume stream that several consumers read independently and re-read later. RabbitMQ is good at the first and Kafka at the second; forcing either to do both means rebuilding the other's features by hand. The cost is operating two brokers, which I accepted.
 - **Redis as the matching index, not the driver service's memory.** In-process state made the driver service a singleton and wiped the fleet on every restart.
-- **At-least-once everywhere, idempotent handlers.** I never tried for exactly-once. Position writes overwrite, trip transitions check current state before applying, and the chaos test asserts no double-processing.
+- **At-least-once everywhere, idempotent handlers.** I never tried for exactly-once. Position writes overwrite, trip transitions check current state before applying, Checkout sessions are created with the trip ID as Stripe's idempotency key, and the chaos test asserts no double-processing.
 - **Pin minikube to the Docker runtime.** Tilt builds images straight into the cluster's Docker daemon; minikube's newer containerd default has no such daemon and the failure looks like a registry credentials error. That one cost an afternoon.
 
 ## Running locally
 
-Prerequisites: Go 1.23+, Docker, kubectl, minikube, Tilt, and `protoc` with the Go plugins if you want to regenerate the gRPC code.
+Prerequisites: Go 1.24+, Docker, kubectl, minikube, Tilt, and `protoc` with the Go plugins if you want to regenerate the gRPC code. For payments, the [Stripe CLI](https://docs.stripe.com/stripe-cli) and a Stripe account's test keys.
 
 ```bash
 minikube start --driver=docker --container-runtime=docker
@@ -213,7 +220,7 @@ tilt up
 
 Tilt compiles each service, builds its image, applies the manifests in [`infra/development/k8s`](infra/development/k8s/), and port-forwards the web UI to [localhost:3000](http://localhost:3000) and the gateway to `localhost:8081`. Grafana is on [localhost:3001](http://localhost:3001), Jaeger on [localhost:16686](http://localhost:16686) and Prometheus on [localhost:9090](http://localhost:9090). Editing a Go file recompiles that service and syncs the new binary into its running pod.
 
-Nothing needs credentials. Payments, once they land, will need Stripe test keys in a `secrets.yaml` (see the commented line at the top of the [Tiltfile](Tiltfile)).
+Only payments need credentials. Copy [`secrets.example.yaml`](infra/development/k8s/secrets.example.yaml) to `secrets.yaml` in the same folder (it's gitignored) and fill in a Stripe test secret key and the webhook secret that `stripe listen --print-secret` gives you. Tilt then deploys the payment service and runs `stripe listen`, which forwards the account's events to the gateway's webhook. Without the file everything else runs and payments are switched off. Pay with Stripe's test card 4242 4242 4242 4242.
 
 ```bash
 make simulate         # 30 simulated drivers around San Francisco; ARGS="-drivers 50" for more
@@ -230,6 +237,7 @@ services/
   trip-service/         cmd/, internal/{domain,service,grpc,infrastructure}, pkg/types
   driver-service/       cmd/, internal/{domain,service,grpc,events,index}
   location-consumer/    Kafka → Redis geo index
+  payment-service/      cmd/, internal/checkout (Stripe Checkout sessions)
 shared/                 generated proto code, contracts (routing keys, WS and HTTP shapes),
                         messaging (RabbitMQ), stream (Kafka), geo (Redis), metrics, tracing,
                         retry, env
@@ -247,7 +255,7 @@ I came to this from Python and JavaScript, with a production Flask/React/Postgre
 
 - **Go changes how you write failure.** Errors are values you handle at every call, not exceptions that bubble. It felt verbose for a week, and then I noticed I could read any function and see every way it fails. Implicit interfaces were the other shift: the trip service defines the repository interface *it* needs, and the Mongo and in-memory implementations satisfy it without declaring anything.
 - **`context` is the spine of a Go service.** Deadlines and cancellation flow from the HTTP request through gRPC into the database call. In Python I'd never had one object that did that.
-- **The hard part of microservices is the space between them.** Each service is small and easy. Deciding what is a synchronous call and what is an event, what happens when a consumer dies mid-message, and how to follow one ride across four processes — that's where the time went, and it's where the design is.
+- **The hard part of microservices is the space between them.** Each service is small and easy. Deciding what is a synchronous call and what is an event, what happens when a consumer dies mid-message, and how to follow one ride from service to service — that's where the time went, and it's where the design is.
 - **Delivery guarantees are a design input.** Once I accepted at-least-once delivery, idempotent handlers stopped being a nicety and became the requirement everything else leans on. The chaos test is really a test of that one property.
 - **Pick the data structure, then the database.** "Nearest driver" is a geo query, "what happened on this trip" is a log replay, "the trip" is a document. Each store is there because of the shape of one question.
 - **Local Kubernetes is a skill of its own.** The minikube runtime problem taught me more about how images actually reach a cluster than any tutorial did, because nothing in the error message pointed at the cause.
@@ -257,7 +265,7 @@ What I'd do differently: define the metrics before writing the service instead o
 
 ## Attribution
 
-The project scaffold — the Next.js rider/driver UI, the Tiltfile skeleton, and parts of `shared/` — comes from [codealong-dev/microservices-go-starter](https://github.com/codealong-dev/microservices-go-starter), the starter for Tiago Taquelim's course *Complete Microservices with Go*. I copied it in rather than forking, and wrote the services by following the course in my own repo. The gateway, trip and driver services follow the course's design; the location pipeline, Redis matching, metrics and dashboard, chaos test, CI and ops map are my own.
+The project scaffold — the Next.js rider/driver UI, the Tiltfile skeleton, and parts of `shared/` — comes from [codealong-dev/microservices-go-starter](https://github.com/codealong-dev/microservices-go-starter), the starter for Tiago Taquelim's course *Complete Microservices with Go*. I copied it in rather than forking, and wrote the services by following the course in my own repo. The gateway, trip, driver and payment services follow the course's design; the location pipeline, Redis matching, metrics and dashboard, chaos test, CI and ops map are my own.
 
 ## Author
 
